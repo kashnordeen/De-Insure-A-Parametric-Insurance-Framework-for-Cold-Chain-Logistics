@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap } from 'react-leaflet'
 import L from 'leaflet'
-import { emptyTelemetryHistory, ingestTelemetry, downloadCsv } from './telemetry.js'
+import { emptyTelemetryHistory, ingestTelemetry, downloadCsv, telemetrySourceLabel } from './telemetry.js'
 import { fetchApi, startPolling } from './polling.js'
 import { readWallet } from './wallet.js'
 import { contractSnapshot } from './contract.js'
@@ -124,6 +124,7 @@ function App() {
   }
 
   const [telemetry, setTelemetry] = useState({ temp: null, hum: null, battery: null })
+  const [telemetrySource, setTelemetrySource] = useState(null)
   const [shelfLife, setShelfLife] = useState(null)
   const [contractState, setContractState] = useState('Unknown')
   const [coverageEth, setCoverageEth] = useState(null)
@@ -303,6 +304,7 @@ function App() {
         telemetryHistoryRef.current = next
         const reading = next.reading
         setDeviceOnline(reading.online)
+        setTelemetrySource(reading.source)
         setTelemetry({ temp: reading.temp, hum: reading.hum, battery: reading.battery })
         setLocation({ lat: reading.lat, lng: reading.lng })
         if (!reading.online) setShelfLife(null)
@@ -1466,7 +1468,7 @@ function App() {
                   <h3>Recorded Telemetry Log</h3>
                   <div className="live-pulse-badge">
                     <span className="pulse-dot"></span>
-                    <span>Live AWS Stream</span>
+                    <span>{telemetrySourceLabel(telemetrySource)}</span>
                   </div>
                 </div>
                 <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
@@ -1880,7 +1882,7 @@ function App() {
                       Hardware Device Offline
                     </h4>
                     <p className="warning-overlay-desc">
-                      Waiting for hardware stream from AWS IoT Core...
+                      Waiting for signed device telemetry...
                     </p>
                   </div>
                 )}
@@ -1945,7 +1947,7 @@ function App() {
                 Autonomous Parametric Cold-Chain Insurance Platform
               </h2>
               <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem', marginTop: '0.4rem', maxWidth: 850 }}>
-                Eliminating manual claim friction through hardware-level ECDSA signatures, AWS IoT Core, PyTorch ML degradation scoring, and EVM smart contract escrow.
+                Eliminating manual claim friction through signed device telemetry, PyTorch ML degradation scoring, and EVM smart contract escrow.
               </p>
             </div>
 
@@ -1956,7 +1958,7 @@ function App() {
                 <span className="badge-tag" style={{ background: 'var(--primary-blue-light)', color: 'var(--primary-blue)' }}>Prototype Data Flow</span>
               </div>
               <ol className="architecture-flow" aria-label="Implemented prototype data flow">
-                {['ESP32 signed telemetry', 'AWS IoT Core over TLS', 'Python validation and SQLite', 'ML and thermal policy checks', 'Local Hardhat EVM escrow'].map(step => (
+                {['ESP32 signed telemetry', telemetrySource === 'serial' ? 'USB serial transport' : telemetrySource === 'aws_iot' ? 'AWS IoT Core over TLS' : 'USB or AWS IoT transport', 'Python validation and SQLite', 'ML and thermal policy checks', 'Local Hardhat EVM escrow'].map(step => (
                   <li key={step}>{step}</li>
                 ))}
               </ol>
@@ -1969,8 +1971,8 @@ function App() {
                   <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>ESP32 + DHT22 + GPS secp256k1 Signed</div>
                 </div>
                 <div style={{ background: 'var(--bg-surface)', padding: '0.85rem 1rem', borderRadius: 12 }}>
-                  <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--primary-blue)' }}>2. Wireless Network</div>
-                  <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>AWS IoT Core MQTT TLS 1.2</div>
+                  <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--primary-blue)' }}>2. Telemetry Transport</div>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{telemetrySourceLabel(telemetrySource)}</div>
                 </div>
                 <div style={{ background: 'var(--bg-surface)', padding: '0.85rem 1rem', borderRadius: 12 }}>
                   <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--primary-blue)' }}>3. AI Risk Server</div>

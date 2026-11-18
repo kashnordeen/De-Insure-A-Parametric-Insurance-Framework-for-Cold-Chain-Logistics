@@ -1,7 +1,8 @@
 """Signed telemetry ingestion, risk evaluation, and local dashboard API."""
 
-import json
+import argparse
 import hashlib
+import json
 import os
 import sys
 import threading
@@ -26,6 +27,7 @@ DEPLOYMENT = ROOT / "contracts" / "deployed_contract.local.json"
 EXPECTED_DEVICE_ID = os.getenv("DEINSURE_DEVICE_ID", "ESP32_DeInsure_001")
 SETTLEMENT_LOCK = threading.Lock()
 HISTORY_DEPLOYMENT = None
+SOURCE_NAME = "aws_iot"
 latest_telemetry = {"online": False, "updated": 0, "temp": None, "hum": None,
                     "battery": None, "lat": None, "lng": None}
 latest_decision = {"status": "NO_VALIDATED_TELEMETRY", "node_evaluations": []}
@@ -43,6 +45,7 @@ def evaluate_packet(packet):
     if data["device_id"] != EXPECTED_DEVICE_ID:
         last_error = "UNEXPECTED_DEVICE"
         return False, last_error
+    data["source"] = SOURCE_NAME  # Receipt metadata; never a substitute for signature validation.
     try:
         accepted, reason = accept_telemetry_record(data)
     except Exception as exc:
@@ -228,12 +231,13 @@ def get_contract_status(details=None):
 class TelemetryHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/health":
-            body = {"service": "ready", "last_error": last_error}
+            body = {"service": "ready", "last_error": last_error, "telemetry_source": SOURCE_NAME}
         elif self.path == "/telemetry":
             online = latest_telemetry["updated"] > 0 and time.time() - latest_telemetry["updated"] < 120
             body = {**latest_telemetry, "online": online} if online else {
                 "online": False, "updated": 0, "temp": None, "hum": None,
                 "battery": None, "lat": None, "lng": None,
+                "source": SOURCE_NAME,
             }
         elif self.path == "/decision":
             body = decision_snapshot()
@@ -259,11 +263,57 @@ class TelemetryHandler(BaseHTTPRequestHandler):
             pass  # A navigating client can cancel an in-flight polling request.
 
 
-def main():
+def ingest_serial_lines(lines):
+    """Feed USB packets through exactly the same acceptance gate as MQTT."""
+    for line in lines:
+        if not line.startswith("{"):
+            continue
+        try:
+            packet = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        accepted, reason = evaluate_packet(packet)
+        print(f"USB telemetry {'accepted' if accepted else 'rejected'}: {reason}", flush=True)
+
+
+def run_serial_source(port):
+    global last_error, latest_telemetry
+    from serial import SerialException
+    from firmware.device_preflight import open_monitor, packet_lines
+
+    while True:
+        try:
+            with open_monitor(port) as stream:
+                print(f"USB telemetry listener ready on {port}", flush=True)
+
+                def chunks():
+                    while True:
+                        chunk = stream.read(256)
+                        if chunk:
+                            yield chunk
+
+                ingest_serial_lines(packet_lines(chunks()))
+        except (OSError, SerialException):
+            last_error = "SERIAL_UNAVAILABLE"
+            latest_telemetry = {**latest_telemetry, "updated": 0, "online": False}
+            print(f"USB port {port} unavailable; retrying", flush=True)
+            time.sleep(2)
+
+
+def main(argv=None):
+    global SOURCE_NAME
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--serial-port", help="Read signed USB telemetry instead of connecting to AWS IoT")
+    args = parser.parse_args(argv)
+    SOURCE_NAME = "serial" if args.serial_port else "aws_iot"
     server = ThreadingHTTPServer(("127.0.0.1", API_PORT), TelemetryHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     threading.Thread(target=settlement_worker, daemon=True).start()
     print(f"Telemetry API ready: http://127.0.0.1:{API_PORT}/health", flush=True)
+
+    if args.serial_port:
+        run_serial_source(args.serial_port)
+        return
 
     certs = [CERT_DIR / name for name in
              ("AmazonRootCA1.pem", "certificate.pem.crt", "private.pem.key")]

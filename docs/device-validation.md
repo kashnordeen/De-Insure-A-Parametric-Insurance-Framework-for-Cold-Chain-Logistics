@@ -24,6 +24,14 @@ When no signed packets arrive, `diagnostic_counts` identifies recognized watchdo
 3. Compare battery indication against measured voltage; verify charging behavior with the actual circuit. Charging remains a voltage-based estimate.
 4. Check GPS reception with a clear sky view; lack of a fix indoors is not itself proof of faulty wiring.
 5. Verify device-to-AWS delivery and backend acceptance using the device's provisioned credentials. USB signature validation alone does not prove MQTT/TLS delivery. Rotate any previously exposed credentials before external use.
-6. After those checks, use an isolated local policy for an end-to-end demonstration. The existing local EVM verifier proves software recovery with generated test packets; it does not establish physical sensor performance.
+6. Use an isolated local policy for an end-to-end demonstration. The default local EVM verifier proves software recovery with generated test packets; `--serial-port COM4` instead checks actual device evidence. A USB demonstration can run while AWS access is blocked; it does not establish cloud delivery or physical sensor accuracy.
+
+## Local USB operation without AWS
+
+Close the preflight monitor, then run `.\.venv\Scripts\python.exe run_all.py --serial-port COM4` (or `start_deinsure.bat --serial-port COM4`). Select the actual detected port. The backend skips its AWS connection, validates and stores signed device records, executes inference, and exposes them to the dashboard with a USB source label. It can settle an active **local** policy through the same gated path as AWS. Port disconnection clears live readings and retries automatically. Firmware network-time requirements still apply.
+
+For an isolated physical settlement check, close the launcher and run `.\.venv\Scripts\python.exe -B tests\verify_local_evm.py --serial-port COM4`. The verifier refuses an existing node on port 8545, creates and activates a temporary local policy, captures 40 seconds, and checks three votes, one exact payout, and a cleared journal. It stops its own node and restores the previous manifest. If actual readings do not satisfy the model and thermal rule, settlement must not occur and this particular demonstration reports failure; do not fabricate readings to force it.
+
+The 18 November connected-device run verified this USB-to-local-policy path; see `hardware-check-2026-11-18.md`. Battery wiring remains unidentified and GPS had no fix. Identify pin/module/resistor connections before changing battery measurement assumptions.
 
 If the device's installed firmware or key does not match, identify the exact board/port and review the built image before a separate upload. This preflight never uploads automatically.

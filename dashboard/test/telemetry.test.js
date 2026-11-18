@@ -1,10 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { normalizeTelemetry, emptyTelemetryHistory, ingestTelemetry, telemetryCsv, downloadCsv } from '../src/telemetry.js'
+import { normalizeTelemetry, emptyTelemetryHistory, ingestTelemetry, telemetryCsv, downloadCsv, telemetrySourceLabel } from '../src/telemetry.js'
 
 const now = 1_800_000_000
 const packet = changes => ({ online: true, updated: now, device_id: 'device', seq: 1, nonce: 1,
   temp: 5, hum: 65, battery: 80, lat: 0, lng: 23, ...changes })
+
+test('transport labels reflect backend source even while the device is offline', () => {
+  const reading = normalizeTelemetry(packet({ source: 'serial', online: false }), now)
+  assert.equal(telemetrySourceLabel(reading.source), 'USB telemetry')
+  assert.equal(telemetrySourceLabel(normalizeTelemetry(packet({ source: 'aws_iot' }), now).source), 'AWS IoT telemetry')
+  assert.equal(telemetrySourceLabel(normalizeTelemetry(packet({ source: 'unknown' }), now).source), 'Telemetry')
+})
 
 test('explicit offline response clears readings despite a recent timestamp', () => {
   const reading = normalizeTelemetry(packet({ online: false }), now)

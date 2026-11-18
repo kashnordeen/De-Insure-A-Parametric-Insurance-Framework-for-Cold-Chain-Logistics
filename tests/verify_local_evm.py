@@ -5,8 +5,11 @@ Requires installed contract packages and model artifacts. Refuses an occupied po
 8545, starts its own localhost-only Hardhat node, and restores the local manifest.
 Only the deliberate interruption boundary is mocked; crypto, ML, SQLite, and all
 three oracle transactions use their actual implementations.
+With --serial-port COM4, verify actual device settlement for 40 seconds instead
+of the generated recovery fixtures; current readings must satisfy the policy.
 """
 
+import argparse
 import json
 import errno
 import os
@@ -52,7 +55,37 @@ def stop_owned_node(node):
             node.wait(timeout=10)
 
 
-def run():
+def verify_physical_policy(web3, contract, details, folder, port):
+    """Use actual device evidence; never synthesize a high-risk observation."""
+    from ingestion import db
+    from ml import oracle_aws
+    from firmware.device_preflight import open_monitor, packet_lines, serial_chunks
+
+    beneficiary = details["client"]
+    before = web3.eth.get_balance(beneficiary)
+    with patch.object(db, "DB_PATH", str(folder / "physical.db")), \
+         patch.object(oracle_aws, "SOURCE_NAME", "serial"):
+        db.init_db()
+        oracle_aws.temp_history.clear()
+        oracle_aws.HISTORY_DEPLOYMENT = None
+        with open_monitor(port) as stream:
+            oracle_aws.ingest_serial_lines(packet_lines(serial_chunks(stream, 40)))
+        rows = db.get_latest_telemetry()
+        check(bool(rows), "No valid physical-device packets arrived within 40 seconds")
+        check(oracle_aws.latest_telemetry.get("source") == "serial", "Expected actual USB source")
+        check(contract.functions.currentState().call() == 3,
+              "Physical readings did not settle the policy; inspect sensors, model, and temperature without fabricating evidence")
+        check(contract.functions.voteCount(1).call() == 3, "Expected three oracle votes")
+        check(web3.eth.get_balance(beneficiary) - before == int(details["coverage"]),
+              "Expected exactly one coverage payout")
+        check(db.get_pending_claim(oracle_aws.deployment_key()) is None, "Claim journal must be cleared")
+        return {"source": "physical_usb", "accepted_packets": len(rows), "oracle_votes": 3,
+                "policy_state": "Settled", "payout_wei": int(details["coverage"]),
+                "battery_available": rows[0]["battery"] is not None,
+                "gps_available": rows[0]["lat"] is not None and rows[0]["lng"] is not None}
+
+
+def run(serial_port=None):
     require_free_port()
     node_executable = shutil.which("node")
     cli = CONTRACTS / "node_modules" / "hardhat" / "internal" / "cli" / "cli.js"
@@ -103,6 +136,8 @@ def run():
                         details = json.loads(MANIFEST.read_text(encoding="utf-8"))
                         contract = web3.eth.contract(address=details["address"], abi=details["abi"])
                         check(contract.functions.currentState().call() == 2, "Policy must start active")
+                        if serial_port:
+                            return verify_physical_policy(web3, contract, details, folder, serial_port)
                         beneficiary = Web3.to_checksum_address(details["client"])
                         balance_before = web3.eth.get_balance(beneficiary)
                         coverage = int(details["coverage"])
@@ -203,8 +238,11 @@ def run():
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--serial-port", help="Use 40 seconds of actual ESP32 evidence instead of generated recovery fixtures")
+    args = parser.parse_args()
     try:
-        print(json.dumps(run(), indent=2))
+        print(json.dumps(run(args.serial_port), indent=2))
     except (AssertionError, RuntimeError, OSError, subprocess.TimeoutExpired) as error:
         print(f"Local EVM verification failed: {error}", file=sys.stderr)
         raise SystemExit(1)

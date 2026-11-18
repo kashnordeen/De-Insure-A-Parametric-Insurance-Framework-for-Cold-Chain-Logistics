@@ -1,10 +1,10 @@
 # De-Insure
 
-De-Insure is a cold-chain telemetry and parametric insurance prototype. An ESP32 publishes signed measurements to AWS IoT Core. The Python service validates each record, stores accepted records in SQLite, estimates spoilage risk with a PyTorch model, and exposes telemetry to a React dashboard. Local Hardhat settlement requires a validated device record, a positive ML decision, and a positive thermal-policy decision on the same record.
+De-Insure is a cold-chain telemetry and parametric insurance prototype. An ESP32 sends signed measurements through AWS IoT Core or an explicitly selected USB connection. The Python service validates each record, stores accepted records in SQLite, estimates spoilage risk with a PyTorch model, and exposes telemetry to a React dashboard. Local Hardhat settlement requires a validated device record, a positive ML decision, and a positive thermal-policy decision on the same record.
 
 ## Start the dashboard locally
 
-Requirements: Node.js 22/24 with npm, Python 3.13 with the project packages, and the existing AWS IoT certificates if live device telemetry is required.
+Requirements: Node.js 22/24 with npm and Python 3.13 with the project packages. AWS mode requires the existing IoT certificates and an accessible AWS account; USB mode requires the connected, provisioned device and hardware tooling.
 
 ```powershell
 cd dashboard
@@ -16,6 +16,15 @@ python -m venv .venv
 ```
 
 On Windows, `start_deinsure.bat` runs the same launcher using the local virtual environment. It checks dependencies, waits for both services to answer, and opens `http://127.0.0.1:5173/`. The local API serves `/health`, `/telemetry`, `/decision`, and `/contract` on port 5001. It remains available when AWS IoT is offline, reconnects automatically, and clears stale risk scores. The role selector is a local demo view, not authentication.
+
+To use live USB telemetry without an AWS connection:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r firmware\requirements.txt
+.\.venv\Scripts\python.exe run_all.py --serial-port COM4
+```
+
+Select the detected port for your board and close other serial monitors. USB mode does not connect the backend to AWS; it uses the same signature, timestamp, device-identity, replay, storage, inference, and local settlement gates. The dashboard labels its source as USB. It retries a disconnected port and clears live readings while unavailable. The installed firmware still needs its saved Wi-Fi network to obtain valid network time after boot and may continue its own bounded AWS connection attempts. AWS remains the default backend mode.
 
 The Python service reads process environment variables: `DEINSURE_API_PORT` (default `5001`), `DEINSURE_DEVICE_ID` (default `ESP32_DeInsure_001`), `AWS_IOT_ENDPOINT`, and `EVM_RPC_URL` (default `http://127.0.0.1:8545`). The launcher passes the API address to Vite automatically; when running Vite separately, set `VITE_API_BASE_URL` if the API port differs. The root `.env` is used by Hardhat; it is optional for the local Python launcher.
 
@@ -60,6 +69,8 @@ cd ..
 ```
 
 The EVM verification owns a temporary localhost node, refuses an occupied port 8545, isolates its database and generated keys, and restores the existing local deployment manifest. It checks healthy readings, invalid signatures, interrupted vote recovery, one exact payout, and replay rejection. It never uses real funds or AWS.
+
+With the provisioned board connected, `tests\verify_local_evm.py --serial-port COM4` instead captures 40 seconds of actual device packets against a fresh active local policy. Close the launcher and other serial monitors first. This mode passes only if actual observations satisfy both the model and thermal policy; healthy readings must not settle a claim. It isolates storage, restores the manifest, and stops its owned test node. See `docs/hardware-check-2026-11-18.md` for the completed physical run.
 
 The saved ML model and scaler were trained on generated data. Preprocessing is fitted within each validation fold, then the matched deployment pair is retrained on the complete synthetic dataset. Retrain with `.\.venv\Scripts\python.exe ml\train.py`. Cross-validation scores describe that synthetic dataset only; physical-device performance, real cargo spoilage prediction, battery life, and latency targets require separate measurements. The dashboard does not estimate remaining shelf life.
 

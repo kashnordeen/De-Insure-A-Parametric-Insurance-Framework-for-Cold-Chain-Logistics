@@ -12,18 +12,21 @@ Scope: repair the existing local prototype and review the accumulated uncommitte
 - The dashboard handles sensor errors, explicit offline state, zero-coordinate GPS, 0%/missing battery, repeated polls, mute changes, independent API failures, and wallet account/network changes. It uses actual policy premiums/oracles and distinguishes safe completion from a paid claim.
 - Both firmware variants report unavailable sensors honestly, preserve telemetry during estimated charging, handle failed OLED/crypto initialization, bound connection waits, and reconfigure the watchdog. Local secrets are preserved and excluded from commits.
 - The launcher uses the local environment, starts Vite directly, propagates the API port, and cleans up owned servers. Setup logging is dispatched to the Tk main thread.
+- Optional USB ingestion uses the same acceptance and settlement gates as AWS. It retries disconnected ports, clears stale live readings, and labels the dashboard source accurately. AWS remains the default; USB backend mode does not establish an AWS connection.
 - Runtime database/deployment artifacts are no longer tracked; their local files are preserved. The public signing key and provisioning templates are tracked.
 
 ## Verification
 
 | Check | Result |
 |---|---|
-| Python unit/integration suite | 50 passed, including 10 USB preflight tests |
+| Python unit/integration suite | 54 passed, including 10 USB preflight tests and 4 USB ingestion/disconnect tests |
 | Solidity contract suite | 14 passed; fresh Solidity 0.8.24 compilation |
-| Dashboard Node suite | 16 passed |
+| Dashboard Node suite | 17 passed |
 | Dashboard production build | Passed on Vite 6.4.6; initial JavaScript ~275 kB |
-| Device and firmware PlatformIO builds | Both passed on espressif32 8.0.0; no hardware flash |
+| Device and firmware PlatformIO builds | Both passed on espressif32 8.0.0; device repair image later flashed with explicit approval |
 | Real local EVM pipeline | Healthy/no payout, invalid signature/no storage, interrupted first vote, original-evidence recovery, three votes, exact 0.1 test ETH payout once, cleared journal, replay rejection |
+| Physical USB pipeline | 11 signed ESP32 records stored; all API endpoints and dashboard HTTP 200; real inference completed |
+| Physical USB to local EVM | 8 actual device packets; three oracle votes; exactly 0.1 test ETH payout; journal cleared; manifest restored and owned node stopped |
 | Browser runtime | Chrome: failed sensors, 0% battery, zero latitude, deduplicated logs, offline clearing, missing risk with contract still available, muted spikes still logged, 390 px layout without horizontal overflow |
 | Launcher smoke | All four API endpoints and dashboard returned HTTP 200; owned servers stopped cleanly |
 | Mutation checks | Preprocessing leakage and duplicate-packet mutations made their regression tests fail; source restored |
@@ -46,6 +49,6 @@ Remaining advisory reachability: glob patterns come from trusted local project/t
 
 ## Limits
 
-The later connected-device session repaired and flashed the watchdog-failing program after explicit approval. USB signing and temperature/humidity availability were confirmed; see `hardware-check-2026-11-18.md` for the image/backup hashes and observed results. Calibration, real battery/charging behavior, GPS reception, actual device-to-AWS delivery, credential rotation, and real cargo performance remain unverified. Previously committed credentials must be rotated before external use. No public deployment or real-money transaction was performed.
+The later connected-device session repaired and flashed the watchdog-failing program after explicit approval. Physical USB signing, temperature/humidity ingestion, inference, and local policy settlement were confirmed; see `hardware-check-2026-11-18.md` for the image/backup hashes and observed results. AWS delivery is blocked by the user-reported account restriction after credits ran out. Battery wiring is unknown, so its measurement assumptions were left unchanged. Calibration, real battery/charging behavior, GPS reception, actual device-to-AWS delivery, credential rotation, and real cargo performance remain unverified. Previously committed credentials must be rotated before external use. No public deployment or real-money transaction was performed.
 
 The local `graphify-out/` map and report persist as ignored analysis artifacts. The report discloses missing Solidity structural parsing, unresolved external references, self-loops, and collapsed edges; it is a navigation aid rather than evidence that the application is correct. Semantic token usage was unavailable and is recorded as unmeasured.

@@ -36,6 +36,7 @@ def wait_for(url, process, seconds=20):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--serial-port", help="Use signed USB telemetry instead of AWS IoT")
     args = parser.parse_args()
     python = str(PYTHON if PYTHON.is_file() else sys.executable)
     node = shutil.which("node")
@@ -47,9 +48,16 @@ def main():
                            capture_output=True, text=True)
     if check.returncode:
         raise RuntimeError("Python packages are missing. Install ml/requirements.txt, web3, and cryptography into .venv.\n" + check.stderr)
+    if args.serial_port:
+        check = subprocess.run([python, "-B", "-c", "import serial"], capture_output=True, text=True)
+        if check.returncode:
+            raise RuntimeError("USB telemetry requires firmware/requirements.txt in the project environment")
     processes = []
     try:
-        api = subprocess.Popen([python, "-B", str(ROOT / "ml" / "oracle_aws.py")], cwd=ROOT)
+        api_command = [python, "-B", str(ROOT / "ml" / "oracle_aws.py")]
+        if args.serial_port:
+            api_command += ["--serial-port", args.serial_port]
+        api = subprocess.Popen(api_command, cwd=ROOT)
         processes.append(api)
         wait_for(API_URL, api)
         print(f"Telemetry API ready: {API_URL}", flush=True)

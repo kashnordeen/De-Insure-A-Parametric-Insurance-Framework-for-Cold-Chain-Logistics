@@ -9,6 +9,7 @@ export function normalizeTelemetry(data, now = Date.now() / 1000) {
   const lng = online ? number(data.lng, -180, 180) : null
   return {
     online, updated,
+    source: ['serial', 'aws_iot'].includes(data?.source) ? data.source : null,
     packetKey: online ? `${data.device_id}:${data.seq}:${data.nonce}:${updated}` : null,
     temp: online ? number(data.temp, -50, 80) : null,
     hum: online ? number(data.hum, 0, 100) : null,
@@ -17,6 +18,10 @@ export function normalizeTelemetry(data, now = Date.now() / 1000) {
     lat: lat !== null && lng !== null ? lat : null,
     lng: lat !== null && lng !== null ? lng : null,
   }
+}
+
+export function telemetrySourceLabel(source) {
+  return source === 'serial' ? 'USB telemetry' : source === 'aws_iot' ? 'AWS IoT telemetry' : 'Telemetry'
 }
 
 export const emptyTelemetryHistory = () => ({
