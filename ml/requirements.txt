@@ -1,7 +1,9 @@
 torch
 xgboost
-scikit-learn
+scikit-learn==1.9.0
 pandas
 numpy
 imbalanced-learn
 paho-mqtt
+web3
+cryptography

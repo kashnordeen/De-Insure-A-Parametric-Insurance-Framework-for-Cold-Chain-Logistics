@@ -9,6 +9,7 @@ dashboard/build/
 contracts/artifacts/
 contracts/cache/
 firmware/.pio/
+device/.pio/
 firmware/.vscode/
 
 # Python & ML
@@ -17,6 +18,14 @@ __pycache__/
 *.pyo
 *.pyd
 .venv/
+.local-appdata/
+.platformio/
+ingestion/telemetry_store.local.db
+ingestion/*.db
+ingestion/*.db-*
+contracts/deployed_contract.local.json
+contracts/deployed_contract.json
+graphify-out/
 env/
 venv/
 ENV/
@@ -25,8 +34,11 @@ ENV/
 .env
 .env.local
 *.pem
+!ml/certs/device_public.pem
 *.key
 *.crt
+device/src/secrets.h
+firmware/src/secrets.h
 !ml/certs/.gitkeep
 
 # IDE & OS

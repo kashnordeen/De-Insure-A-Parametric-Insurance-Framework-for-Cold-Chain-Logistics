@@ -7,8 +7,13 @@ import sqlite3
 import os
 import json
 import time
+from contextlib import closing
 
-DB_PATH = os.path.join(os.path.dirname(__file__), "telemetry_store.db")
+from ingestion.validator import MAX_TIMESTAMP_DRIFT_SECONDS
+
+NONCE_RETENTION_SECONDS = 2 * MAX_TIMESTAMP_DRIFT_SECONDS
+
+DB_PATH = os.getenv("DEINSURE_DB_PATH", os.path.join(os.path.dirname(__file__), "telemetry_store.local.db"))
 
 def init_db():
     conn = sqlite3.connect(DB_PATH)
@@ -34,13 +39,76 @@ def init_db():
             raw_payload TEXT
         )
     """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS accepted_nonces (
+            device_id TEXT NOT NULL,
+            nonce INTEGER NOT NULL,
+            seen_at REAL NOT NULL,
+            PRIMARY KEY (device_id, nonce)
+        )
+    """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS pending_claims (
+            deployment TEXT PRIMARY KEY,
+            packet TEXT NOT NULL
+        )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS telemetry_device_time ON telemetry_logs(device_id, timestamp)")
     conn.commit()
     conn.close()
 
+
+def reserve_nonce(device_id, nonce, seen_at=None):
+    """Atomically reject a replay, including after a service restart."""
+    seen_at = time.time() if seen_at is None else seen_at
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        with conn:
+            conn.execute("DELETE FROM accepted_nonces WHERE seen_at < ?", (seen_at - NONCE_RETENTION_SECONDS,))
+            cursor = conn.execute(
+                "INSERT OR IGNORE INTO accepted_nonces (device_id, nonce, seen_at) VALUES (?, ?, ?)",
+                (device_id, nonce, seen_at),
+            )
+            return cursor.rowcount == 1
+    finally:
+        conn.close()
+
 def save_telemetry_record(sanitized_data):
     conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    cursor.execute("""
+    try:
+        with conn:
+            _insert_telemetry(conn, sanitized_data)
+    finally:
+        conn.close()
+
+
+def accept_telemetry_record(data):
+    """Commit the record and replay marker together, or commit neither."""
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            now = time.time()
+            conn.execute("DELETE FROM accepted_nonces WHERE seen_at < ?", (now - NONCE_RETENTION_SECONDS,))
+            inserted = conn.execute(
+                "INSERT OR IGNORE INTO accepted_nonces VALUES (?, ?, ?)",
+                (data["device_id"], data["nonce"], now),
+            )
+            if not inserted.rowcount:
+                return False, "REPLAY_ATTACK_DUPLICATE_NONCE"
+            latest = conn.execute("SELECT MAX(timestamp) FROM telemetry_logs WHERE device_id = ?",
+                                  (data["device_id"],)).fetchone()[0]
+            if latest is not None and data["timestamp"] <= latest:
+                conn.rollback()
+                return False, "OUT_OF_ORDER_TELEMETRY"
+            _insert_telemetry(conn, data)
+        return True, "VALID_TELEMETRY"
+    finally:
+        conn.close()
+
+
+def _insert_telemetry(conn, sanitized_data):
+    conn.execute("""
         INSERT INTO telemetry_logs (
             device_id, seq, nonce, timestamp, updated, temp, hum, lat, lng, battery,
             temp_status, hum_status, gps_status, battery_status, sig, raw_payload
@@ -63,9 +131,6 @@ def save_telemetry_record(sanitized_data):
         sanitized_data.get("sig"),
         json.dumps(sanitized_data)
     ))
-    conn.commit()
-    conn.close()
-
 def get_latest_telemetry(limit=100):
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
@@ -98,6 +163,23 @@ def get_latest_telemetry(limit=100):
             "sig": r[14]
         })
     return results
+
+
+def queue_claim(deployment, packet):
+    """The first approved record stays bound to this deployment until settled."""
+    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
+        conn.execute("INSERT OR IGNORE INTO pending_claims VALUES (?, ?)", (deployment, json.dumps(packet)))
+
+
+def get_pending_claim(deployment):
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        row = conn.execute("SELECT packet FROM pending_claims WHERE deployment = ?", (deployment,)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def clear_pending_claim(deployment):
+    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
+        conn.execute("DELETE FROM pending_claims WHERE deployment = ?", (deployment,))
 
 # Initialize database on import
 init_db()

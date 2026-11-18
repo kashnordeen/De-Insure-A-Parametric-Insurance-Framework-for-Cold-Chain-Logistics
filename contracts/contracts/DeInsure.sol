@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
 
-import "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
-import "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
 /**
  * @title DeInsure - Autonomous Cold Chain Parametric Insurance Escrow
- * @notice Features 2-of-3 Multi-Sig Oracle consensus, hardware ECDSA signature verification,
- * and OpenZeppelin ReentrancyGuard for security.
+ * @notice Requires Oracle A's off-chain device-validation attestation and positive
+ * decisions from Oracles B and C on the same telemetry hash.
  */
 contract DeInsure is ReentrancyGuard {
-    using ECDSA for bytes32;
 
     enum State { Created, Funded_Escrow, Active_Transit, Settled_Claim, Completed_Safe }
 
@@ -21,11 +18,13 @@ contract DeInsure is ReentrancyGuard {
     uint256 public premium;
     uint256 public coverageAmount;
 
-    // 3 Authorized Independent Oracle Node Addresses
+    // A validates evidence; B evaluates ML risk; C checks the thermal policy.
     address[3] public oracleNodes;
     mapping(uint256 => mapping(address => bool)) public spoilageVotes;
     mapping(uint256 => uint8) public voteCount;
+    mapping(uint256 => bytes32) public journeyTelemetryHash;
     uint256 public currentJourneyId;
+    uint256 public transitStartedAt;
 
     event StateChanged(State newState);
     event OracleVoteSubmitted(uint256 indexed journeyId, address indexed oracle, bool isSpoiled);
@@ -57,6 +56,7 @@ contract DeInsure is ReentrancyGuard {
     ) {
         require(_client != address(0), "Invalid client address");
         require(_oracle1 != address(0) && _oracle2 != address(0) && _oracle3 != address(0), "Invalid oracle address");
+        require(_oracle1 != _oracle2 && _oracle1 != _oracle3 && _oracle2 != _oracle3, "Duplicate oracle address");
         
         insurer = msg.sender;
         client = _client;
@@ -84,37 +84,41 @@ contract DeInsure is ReentrancyGuard {
         require(success, "Premium transfer failed");
         
         currentState = State.Active_Transit;
+        transitStartedAt = block.timestamp;
         emit StateChanged(currentState);
     }
 
     /**
-     * @dev Independent Oracle nodes submit votes after verifying hardware signatures.
+     * @dev Oracle A attests validated evidence; B and C independently approve spoilage.
      */
     function submitSpoilageVote(
         uint256 journeyId, 
         bool isSpoiled, 
-        bytes32 telemetryHash, 
-        bytes memory deviceSignature, 
-        address expectedDeviceAddress
+        bytes32 telemetryHash
     ) external onlyOracle inState(State.Active_Transit) nonReentrant {
+        require(journeyId == currentJourneyId, "Wrong journey");
+        require(telemetryHash != bytes32(0), "Missing telemetry hash");
+        // Healthy observations must not consume an oracle's later claim vote.
+        if (!isSpoiled) {
+            emit OracleVoteSubmitted(journeyId, msg.sender, false);
+            return;
+        }
         require(!spoilageVotes[journeyId][msg.sender], "Oracle node already voted for this journey");
-
-        // Validate hardware signature on-chain if provided
-        if (deviceSignature.length == 65) {
-            bytes32 ethSignedMessageHash = MessageHashUtils.toEthSignedMessageHash(telemetryHash);
-            address recoveredSigner = ECDSA.recover(ethSignedMessageHash, deviceSignature);
-            require(recoveredSigner == expectedDeviceAddress, "Invalid hardware signature");
+        if (journeyTelemetryHash[journeyId] == bytes32(0)) {
+            journeyTelemetryHash[journeyId] = telemetryHash;
+        } else {
+            require(journeyTelemetryHash[journeyId] == telemetryHash, "Telemetry hash mismatch");
         }
 
         spoilageVotes[journeyId][msg.sender] = true;
         emit OracleVoteSubmitted(journeyId, msg.sender, isSpoiled);
 
-        if (isSpoiled) {
-            voteCount[journeyId]++;
-        }
+        voteCount[journeyId]++;
 
-        // 2-out-of-3 Multi-Sig Consensus Threshold
-        if (voteCount[journeyId] >= 2) {
+        // Security attestation by A and positive decisions from B and C are required.
+        if (spoilageVotes[journeyId][oracleNodes[0]] &&
+            spoilageVotes[journeyId][oracleNodes[1]] &&
+            spoilageVotes[journeyId][oracleNodes[2]] && voteCount[journeyId] == 3) {
             _settleClaim();
         }
     }
@@ -130,6 +134,7 @@ contract DeInsure is ReentrancyGuard {
 
     function completeJourneySafe() external inState(State.Active_Transit) nonReentrant {
         require(msg.sender == insurer || msg.sender == client, "Unauthorized");
+        require(voteCount[currentJourneyId] == 0, "Claim attestation pending");
         currentState = State.Completed_Safe;
         uint256 amount = coverageAmount;
         (bool success, ) = payable(insurer).call{value: amount}("");

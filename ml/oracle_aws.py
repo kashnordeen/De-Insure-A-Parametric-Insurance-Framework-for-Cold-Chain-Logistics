@@ -1,285 +1,300 @@
-"""
-De-Insure Oracle Service (AWS IoT Core & Web3 Integration)
-Subscribes to AWS IoT Core telemetry stream ('deinsure/telemetry'),
-runs PyTorch LSTM + XGBoost risk evaluation on incoming sensor streams,
-executes smart contract spoilage vote transactions on-chain,
-and serves live hardware telemetry to the React Dashboard via CORS HTTP API.
-"""
+"""Signed telemetry ingestion, risk evaluation, and local dashboard API."""
 
+import json
+import hashlib
 import os
 import sys
-import json
-import time
 import threading
-from http.server import HTTPServer, BaseHTTPRequestHandler
+import time
+from collections import deque
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
-# Ensure UTF-8 output encoding for Windows compatibility
-if hasattr(sys.stdout, 'reconfigure'):
-    sys.stdout.reconfigure(encoding='utf-8')
-
-import numpy as np
-import torch
-import xgboost as xgb
+import paho.mqtt.client as mqtt
 from web3 import Web3
-from eth_account import Account
-from model import LSTMFeatureExtractor, build_xgboost_classifier
 
-# --- Configuration & Paths ---
-MODEL_DIR = os.path.dirname(os.path.abspath(__file__))
-LSTM_PATH = os.path.join(MODEL_DIR, "lstm_model.pth")
-XGB_PATH = os.path.join(MODEL_DIR, "xgboost_model.json")
-CONTRACT_JSON_PATH = os.path.join(MODEL_DIR, "../contracts/deployed_contract.json")
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from ingestion.db import accept_telemetry_record, queue_claim, get_pending_claim, clear_pending_claim  # noqa: E402
+from ingestion.validator import validate_telemetry_packet  # noqa: E402
+from ml.inference import predict_spoilage_risk  # noqa: E402
 
-# AWS IoT Certificates
-AWS_ENDPOINT = os.getenv("AWS_IOT_ENDPOINT", "avlxhxuyvpb4m-ats.iot.eu-north-1.amazonaws.com")
-AWS_PORT = 8883
-AWS_TOPIC = "deinsure/telemetry"
-AWS_ROOT_CA = os.path.join(MODEL_DIR, "certs/AmazonRootCA1.pem")
-AWS_CLIENT_CERT = os.path.join(MODEL_DIR, "certs/certificate.pem.crt")
-AWS_PRIVATE_KEY = os.path.join(MODEL_DIR, "certs/private.pem.key")
-
-# EVM Node & Oracle Key
+API_PORT = int(os.getenv("DEINSURE_API_PORT", "5001"))
 RPC_URL = os.getenv("EVM_RPC_URL", "http://127.0.0.1:8545")
-ORACLE_PRIVATE_KEY = os.getenv("ORACLE_PRIVATE_KEY", "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d")
+CERT_DIR = ROOT / "ml" / "certs"
+DEPLOYMENT = ROOT / "contracts" / "deployed_contract.local.json"
+EXPECTED_DEVICE_ID = os.getenv("DEINSURE_DEVICE_ID", "ESP32_DeInsure_001")
+SETTLEMENT_LOCK = threading.Lock()
+HISTORY_DEPLOYMENT = None
+latest_telemetry = {"online": False, "updated": 0, "temp": None, "hum": None,
+                    "battery": None, "lat": None, "lng": None}
+latest_decision = {"status": "NO_VALIDATED_TELEMETRY", "node_evaluations": []}
+temp_history = deque(maxlen=180)  # 15 minutes at one sample every five seconds.
+last_error = None
 
-# Live telemetry state for Dashboard API (Default updated=0 until real ESP32 publishes)
-latest_telemetry = {
-    "temp": 0.0,
-    "hum": 0.0,
-    "lat": 30.3528,
-    "lng": 76.3598,
-    "battery": 0,
-    "sig": "0x",
-    "updated": 0
-}
 
-class TelemetryAPIHandler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(200)
-        self.send_header('Content-type', 'application/json')
-        self.send_header('Access-Control-Allow-Origin', '*')
-        self.end_headers()
-        
-        # Consider device online if last MQTT update was within 15 seconds
-        is_online = (time.time() - latest_telemetry.get("updated", 0)) < 15.0
-        response_data = {
-            **latest_telemetry,
-            "online": is_online
-        }
-        self.wfile.write(json.dumps(response_data).encode('utf-8'))
-
-    def log_message(self, format, *args):
-        return
-
-def start_http_api_server():
-    server = HTTPServer(('127.0.0.1', 5001), TelemetryAPIHandler)
-    print("[Telemetry API] Serving live hardware data at http://127.0.0.1:5001/telemetry...")
-    server.serve_forever()
-
-# --- 1. Load Pre-trained ML Models ---
-print("[Oracle] Loading ML Models...")
-lstm_model = LSTMFeatureExtractor(input_dim=1, hidden_dim=32)
-if os.path.exists(LSTM_PATH):
-    lstm_model.load_state_dict(torch.load(LSTM_PATH))
-    lstm_model.eval()
-    print("  [OK] PyTorch LSTM model loaded.")
-else:
-    print("  [WARN] Warning: lstm_model.pth not found!")
-
-xgb_classifier = build_xgboost_classifier()
-if os.path.exists(XGB_PATH):
-    xgb_classifier.load_model(XGB_PATH)
-    print("  [OK] XGBoost model loaded.")
-else:
-    print("  [WARN] Warning: xgboost_model.json not found!")
-
-# Telemetry Rolling Buffer (Window size = 60)
-WINDOW_SIZE = 60
-temp_buffer = []
-hum_buffer = []
-
-# --- 2. Web3 Smart Contract Setup ---
-print(f"[Oracle] Connecting to Web3 EVM RPC: {RPC_URL}")
-w3 = Web3(Web3.HTTPProvider(RPC_URL))
-oracle_account = Account.from_key(ORACLE_PRIVATE_KEY)
-
-contract = None
-journey_id = 1
-
-if os.path.exists(CONTRACT_JSON_PATH):
-    with open(CONTRACT_JSON_PATH, "r") as f:
-        contract_data = json.load(f)
-        contract_address = contract_data["address"]
-        contract_abi = contract_data["abi"]
-        contract = w3.eth.contract(address=contract_address, abi=contract_abi)
-        print(f"  [OK] Connected to DeInsure Smart Contract at {contract_address}")
-else:
-    print(f"  [NOTICE] DeInsure deployed_contract.json not found. Run 'npx hardhat run scripts/deploy.js' first.")
-
-def sanitize_coord(val, default_val, max_limit=90.0):
-    if val is None:
-        return default_val
+def evaluate_packet(packet):
+    """The only entry point that can update live state or authorize settlement."""
+    global latest_telemetry, latest_decision, last_error, HISTORY_DEPLOYMENT
+    accepted, reason, data = validate_telemetry_packet(packet)
+    if not accepted:
+        last_error = reason
+        return False, reason
+    if data["device_id"] != EXPECTED_DEVICE_ID:
+        last_error = "UNEXPECTED_DEVICE"
+        return False, last_error
     try:
-        f = float(val)
-        # Standard decimal degrees (e.g. 30.3528° N)
-        if abs(f) <= max_limit:
-            return f
-        # Convert NMEA DDMM.MMMM -> Decimal Degrees (e.g. 3021.168 -> 30.3528)
-        deg = int(f / 100.0)
-        minutes = f - (deg * 100.0)
-        dec = deg + (minutes / 60.0)
-        if abs(dec) <= max_limit:
-            return dec
-        return default_val
-    except:
-        return default_val
-
-# --- 3. Telemetry Processing & Inference ---
-def process_telemetry(payload):
-    global temp_buffer, hum_buffer, journey_id, latest_telemetry
-
+        accepted, reason = accept_telemetry_record(data)
+    except Exception as exc:
+        last_error = f"STORAGE_UNAVAILABLE: {exc}"
+        return False, "STORAGE_UNAVAILABLE"
+    if not accepted:
+        last_error = reason
+        return False, reason
+    latest_telemetry = data
+    last_error = None
     try:
-        data = payload.get("data", payload)
-        sig = payload.get("sig", "0x")
+        current_deployment = deployment_key()
+    except (OSError, ValueError):
+        current_deployment = None
+    if current_deployment != HISTORY_DEPLOYMENT:
+        temp_history.clear()
+        HISTORY_DEPLOYMENT = current_deployment
+    if data["temp"] is None or data["hum"] is None:
+        latest_decision = {"status": "SENSOR_UNAVAILABLE", "node_evaluations": []}
+        return True, "VALID_TELEMETRY"
 
-        temp = float(data.get("temp", data.get("temperature", payload.get("temp", 5.0))))
-        hum = float(data.get("hum", data.get("humidity", payload.get("hum", 50.0))))
-        lat = sanitize_coord(data.get("lat", data.get("latitude", payload.get("lat", payload.get("latitude")))), 30.3528, 90.0)
-        lng = sanitize_coord(data.get("lng", data.get("lon", data.get("longitude", payload.get("lng", payload.get("longitude"))))), 76.3598, 180.0)
-        bat_raw = data.get("battery", data.get("bat", payload.get("battery")))
-        if bat_raw is not None:
-            battery = int(bat_raw)
-        else:
-            battery = max(10, 98 - int((time.time() % 300) / 10))
-
-        # Update live state for React dashboard
-        latest_telemetry = {
-            "temp": temp,
-            "hum": hum,
-            "lat": lat,
-            "lng": lng,
-            "battery": battery,
-            "sig": sig,
-            "updated": time.time()
-        }
-
-        temp_buffer.append(temp)
-        hum_buffer.append(hum)
-
-        if len(temp_buffer) > WINDOW_SIZE:
-            temp_buffer.pop(0)
-            hum_buffer.pop(0)
-
-        print(f"[Telemetry Ingested] Temp: {temp:.2f} °C | Hum: {hum:.2f}% | Lat: {lat:.4f} | Lng: {lng:.4f} | Bat: {battery}%")
-
-        # Check immediate spoilage condition or run ML window prediction
-        is_spoiled = False
-
-        if temp > 15.0:
-            is_spoiled = True
-            print("  [ALERT] Spoilage Alert: Temperature threshold exceeded (>15.0 °C)!")
-
-        if len(temp_buffer) == WINDOW_SIZE:
-            seq_t = torch.tensor(np.array(temp_buffer).reshape(1, WINDOW_SIZE, 1), dtype=torch.float32)
-            with torch.no_grad():
-                lstm_feats = lstm_model(seq_t).numpy()
-            
-            static_feats = np.array([[max(hum_buffer), 0.0]])
-            xgb_input = np.hstack((lstm_feats, static_feats))
-
-            pred = xgb_classifier.predict(xgb_input)[0]
-            if pred == 1:
-                is_spoiled = True
-                print("  [ALERT] Spoilage Alert: ML Degradation Model predicts cargo spoilage!")
-
-        # Execute Smart Contract Vote if spoilage detected & contract ready
-        if is_spoiled and contract is not None:
-            submit_oracle_vote(journey_id, is_spoiled, data, sig)
-
-    except Exception as e:
-        print(f"[Error processing telemetry]: {e}")
-
-def submit_oracle_vote(journey_id, is_spoiled, data, sig_hex):
+    now = data["timestamp"]
+    temp_history.append((now, data["temp"]))
+    while temp_history and now - temp_history[0][0] > 900:
+        temp_history.popleft()
+    temperatures = [temp for _, temp in temp_history]
     try:
-        print(f"[Oracle] Submitting Spoilage Vote on-chain for Journey #{journey_id}...")
-
-        telemetry_str = json.dumps(data, separators=(',', ':'))
-        telemetry_hash = w3.keccak(text=telemetry_str)
-
-        device_address = Account.from_key("0x47e179ec197488593b1379d37000742a676255146c820ed34e2182061266e792").address
-
-        nonce = w3.eth.get_transaction_count(oracle_account.address)
-        txn = contract.functions.submitSpoilageVote(
-            journey_id,
-            is_spoiled,
-            telemetry_hash,
-            bytes.fromhex(sig_hex.replace("0x", "")) if sig_hex.startswith("0x") else b"",
-            device_address
-        ).build_transaction({
-            'from': oracle_account.address,
-            'nonce': nonce,
-            'gas': 300000,
-            'gasPrice': w3.eth.gas_price
-        })
-
-        signed_txn = w3.eth.account.sign_transaction(txn, private_key=ORACLE_PRIVATE_KEY)
-        raw_tx = getattr(signed_txn, 'raw_transaction', getattr(signed_txn, 'rawTransaction', None))
-        tx_hash = w3.eth.send_raw_transaction(raw_tx)
-        print(f"  [OK] On-chain transaction sent! Tx Hash: {w3.to_hex(tx_hash)}")
-
-    except Exception as e:
-        print(f"  [WARN] Transaction failed: {e}")
-
-# --- 4. MQTT Client Connection (AWS & Local Fallback) ---
-def start_mqtt_listener():
-    import paho.mqtt.client as mqtt
-
-    # Start HTTP API Server in background thread
-    api_thread = threading.Thread(target=start_http_api_server, daemon=True)
-    api_thread.start()
-
-    def on_connect(client, userdata, flags, rc):
-        if rc == 0:
-            print("[MQTT] Connected successfully to AWS IoT Core!")
-            print("  -> Subscribing to 'deinsure/telemetry'...")
-            client.subscribe("deinsure/telemetry")
-            print("  -> Subscribing to 'esp32/telemetry'...")
-            client.subscribe("esp32/telemetry")
-            print("  -> Subscribing to '+/telemetry' wildcard...")
-            client.subscribe("+/telemetry")
-        else:
-            print(f"[MQTT] Connection failed with code {rc}")
-
-    def on_message(client, userdata, msg):
+        probability, ml_vote = predict_spoilage_risk(
+            temperatures, data["hum"], duration_minutes=(now - temp_history[0][0]) / 60,
+        )
+    except Exception as exc:
+        last_error = f"INFERENCE_UNAVAILABLE: {exc}"
+        latest_decision = {"status": "INFERENCE_UNAVAILABLE", "node_evaluations": []}
+        return True, "VALID_TELEMETRY"
+    policy_vote = data["temp"] > 15.0
+    approved = bool(ml_vote and policy_vote)
+    latest_decision = {
+        "status": "CLAIM_APPROVED" if approved else "MONITORING",
+        "risk_probability": probability,
+        "node_evaluations": [
+            {"node_id": "ORACLE_A", "vote": True, "reason": "Device signature, timestamp, and nonce validated"},
+            {"node_id": "ORACLE_B", "vote": bool(ml_vote), "reason": "ML spoilage risk"},
+            {"node_id": "ORACLE_C", "vote": policy_vote, "reason": "Temperature exceeds 15 C"},
+        ],
+    }
+    if approved:
         try:
-            print(f"\n[AWS MQTT Packet Received on '{msg.topic}']")
-            payload_str = msg.payload.decode('utf-8')
-            payload = json.loads(payload_str)
-            process_telemetry(payload)
-        except Exception as e:
-            print(f"[MQTT Error]: {e}")
+            deployment, details = deployment_snapshot()
+            # Only evidence observed during an active policy can start a claim.
+            contract_status = get_contract_status(details)
+            state = contract_status.get("state")
+            if state == "Transit" and data["timestamp"] >= contract_status.get("transit_started_at", 0):
+                queue_claim(deployment, packet)
+                retry_pending_claim()
+            elif state == "Settled":
+                latest_decision["status"] = "CLAIM_SETTLED"
+            else:
+                latest_decision["status"] = "POLICY_UNAVAILABLE"
+                latest_decision["settlement_error"] = "An active local policy is required before claim evidence is queued"
+        except Exception as exc:
+            latest_decision["status"] = "SETTLEMENT_PENDING"
+            latest_decision["settlement_error"] = str(exc)
+            last_error = str(exc)
+    return True, "VALID_TELEMETRY"
 
-    try:
-        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION1, client_id="DeInsure_Oracle_Listener")
-    except Exception:
-        client = mqtt.Client(client_id="DeInsure_Oracle_Listener")
+
+def deployment_key():
+    return deployment_snapshot()[0]
+
+
+def deployment_snapshot():
+    # Including deployedAt prevents a local-chain restart from reusing old evidence.
+    content = DEPLOYMENT.read_bytes()
+    return hashlib.sha256(content).hexdigest(), json.loads(content)
+
+
+def retry_pending_claim():
+    """Resume the same evidence after a partial transaction or a service restart."""
+    global latest_decision, last_error
+    with SETTLEMENT_LOCK:
+        try:
+            deployment, details = deployment_snapshot()
+            packet = get_pending_claim(deployment)
+            if packet is None:
+                return
+            state = get_contract_status(details).get("state")
+            if state == "Completed":
+                clear_pending_claim(deployment)
+                latest_decision = {**latest_decision, "status": "JOURNEY_COMPLETED"}
+                return
+            hashes = [] if state == "Settled" else submit_votes(packet, details)
+            clear_pending_claim(deployment)
+            latest_decision = {**latest_decision, "status": "CLAIM_SETTLED", "transaction_hashes": hashes}
+            latest_decision.pop("settlement_error", None)
+            last_error = None
+        except FileNotFoundError:
+            return
+        except Exception as exc:
+            latest_decision = {**latest_decision, "status": "SETTLEMENT_PENDING", "settlement_error": str(exc)}
+            last_error = str(exc)
+
+
+def settlement_worker():
+    while True:
+        retry_pending_claim()
+        time.sleep(5)
+
+
+def decision_snapshot():
+    body = dict(latest_decision)
+    fresh = latest_telemetry["updated"] > 0 and time.time() - latest_telemetry["updated"] < 120
+    if not fresh:
+        body.pop("risk_probability", None)
+        body["node_evaluations"] = []
+        if body.get("status") in {"MONITORING", "CLAIM_APPROVED", "SENSOR_UNAVAILABLE"}:
+            body["status"] = "TELEMETRY_OFFLINE"
+    return body
+
+
+def submit_votes(packet, details=None):
+    """Submit the same signed record hash from A, B, and C on a local EVM."""
+    if RPC_URL not in {"http://127.0.0.1:8545", "http://localhost:8545"}:
+        raise RuntimeError("Automatic settlement requires the local Hardhat RPC")
+    if details is None:
+        _, details = deployment_snapshot()
+    if details.get("network") != "localhost":
+        raise RuntimeError("Automatic settlement is enabled only for local Hardhat")
+    web3 = Web3(Web3.HTTPProvider(RPC_URL, request_kwargs={"timeout": 3}))
+    if not web3.is_connected() or web3.eth.chain_id != 31337:
+        raise RuntimeError("EVM node is offline")
+    address = Web3.to_checksum_address(details["address"])
+    if not web3.eth.get_code(address):
+        raise RuntimeError("Deployed contract address has no code on this node")
+    contract = web3.eth.contract(address=address, abi=details["abi"])
+    if contract.functions.currentState().call() != 2:
+        raise RuntimeError("Insurance policy is not in active transit")
+    captured_at = json.loads(packet["signed_payload"])["ts"]
+    if captured_at < contract.functions.transitStartedAt().call():
+        raise RuntimeError("Claim evidence predates the active policy")
+    journey = contract.functions.currentJourneyId().call()
+    digest = Web3.keccak(text=packet["signed_payload"])
+    hashes = []
+    for address in details["oracles"]:
+        account = Web3.to_checksum_address(address)
+        if account not in web3.eth.accounts:
+            raise RuntimeError("Local Hardhat oracle account is unavailable")
+        if contract.functions.spoilageVotes(journey, account).call():
+            continue
+        tx = contract.functions.submitSpoilageVote(journey, True, digest).transact({"from": account})
+        receipt = web3.eth.wait_for_transaction_receipt(tx, timeout=15)
+        if receipt.status != 1:
+            raise RuntimeError("Oracle transaction reverted")
+        hashes.append(web3.to_hex(tx))
+    if contract.functions.currentState().call() != 3:
+        raise RuntimeError("Claim did not settle")
+    return hashes
+
+
+def get_contract_status(details=None):
+    if RPC_URL not in {"http://127.0.0.1:8545", "http://localhost:8545"}:
+        return {"connected": False, "state": "Unknown"}
+    if details is None:
+        if not DEPLOYMENT.is_file():
+            return {"connected": False, "state": "Unknown"}
+        _, details = deployment_snapshot()
+    if details.get("network") != "localhost":
+        return {"connected": False, "state": "Unknown"}
+    web3 = Web3(Web3.HTTPProvider(RPC_URL, request_kwargs={"timeout": 2}))
+    if not web3.is_connected() or web3.eth.chain_id != 31337 or not web3.eth.get_code(details["address"]):
+        return {"connected": False, "state": "Unknown"}
+    contract = web3.eth.contract(address=details["address"], abi=details["abi"])
+    state = int(contract.functions.currentState().call())
+    return {
+        "connected": True, "address": details["address"],
+        "state": ["Created", "Funded", "Transit", "Settled", "Completed"][state],
+        "coverage_eth": str(web3.from_wei(contract.functions.coverageAmount().call(), "ether")),
+        "premium_eth": str(web3.from_wei(contract.functions.premium().call(), "ether")),
+        "oracles": [contract.functions.oracleNodes(index).call() for index in range(3)],
+        "transit_started_at": contract.functions.transitStartedAt().call(),
+    }
+
+
+class TelemetryHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/health":
+            body = {"service": "ready", "last_error": last_error}
+        elif self.path == "/telemetry":
+            online = latest_telemetry["updated"] > 0 and time.time() - latest_telemetry["updated"] < 120
+            body = {**latest_telemetry, "online": online} if online else {
+                "online": False, "updated": 0, "temp": None, "hum": None,
+                "battery": None, "lat": None, "lng": None,
+            }
+        elif self.path == "/decision":
+            body = decision_snapshot()
+        elif self.path == "/contract":
+            try:
+                body = get_contract_status()
+            except Exception:
+                body = {"connected": False, "state": "Unknown"}
+        else:
+            self.send_error(404)
+            return
+        encoded = json.dumps(body).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        origin = self.headers.get("Origin")
+        if origin in {"http://localhost:5173", "http://127.0.0.1:5173"}:
+            self.send_header("Access-Control-Allow-Origin", origin)
+        self.send_header("Content-Length", str(len(encoded)))
+        self.end_headers()
+        try:
+            self.wfile.write(encoded)
+        except ConnectionError:
+            pass  # A navigating client can cancel an in-flight polling request.
+
+
+def main():
+    server = ThreadingHTTPServer(("127.0.0.1", API_PORT), TelemetryHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=settlement_worker, daemon=True).start()
+    print(f"Telemetry API ready: http://127.0.0.1:{API_PORT}/health", flush=True)
+
+    certs = [CERT_DIR / name for name in
+             ("AmazonRootCA1.pem", "certificate.pem.crt", "private.pem.key")]
+    if not all(path.is_file() for path in certs):
+        print("AWS IoT certificates missing; API is running without MQTT", flush=True)
+        threading.Event().wait()
+        return
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="DeInsure_Oracle_Listener")
+
+    def on_connect(client, userdata, flags, reason_code, properties):
+        if reason_code == 0:
+            client.subscribe("deinsure/telemetry")
+            print("AWS IoT MQTT connected", flush=True)
+        else:
+            print(f"AWS IoT MQTT connection failed: {reason_code}", flush=True)
+
+    def on_message(client, userdata, message):
+        try:
+            accepted, reason = evaluate_packet(json.loads(message.payload))
+            print(f"Telemetry {'accepted' if accepted else 'rejected'}: {reason}", flush=True)
+        except Exception as exc:
+            print(f"Telemetry processing error: {exc}", flush=True)
+
     client.on_connect = on_connect
     client.on_message = on_message
+    client.tls_set(ca_certs=str(certs[0]), certfile=str(certs[1]), keyfile=str(certs[2]))
+    endpoint = os.getenv("AWS_IOT_ENDPOINT", "avlxhxuyvpb4m-ats.iot.eu-north-1.amazonaws.com")
+    client.reconnect_delay_set(min_delay=1, max_delay=30)
+    client.connect_async(endpoint, 8883, keepalive=60)
+    client.loop_forever(retry_first_connection=True)
 
-    if os.path.exists(AWS_ROOT_CA) and os.path.exists(AWS_CLIENT_CERT) and os.path.exists(AWS_PRIVATE_KEY):
-        print(f"[MQTT] Configuring TLS 1.2 for AWS IoT Core at {AWS_ENDPOINT}:{AWS_PORT}...")
-        client.tls_set(
-            ca_certs=AWS_ROOT_CA,
-            certfile=AWS_CLIENT_CERT,
-            keyfile=AWS_PRIVATE_KEY
-        )
-        client.connect(AWS_ENDPOINT, AWS_PORT, keepalive=60)
-    else:
-        print(f"[MQTT] AWS certs not found in 'ml/certs/'. Falling back to local/HiveMQ broker on port 1883...")
-        client.connect("broker.hivemq.com", 1883, keepalive=60)
-
-    print("[Oracle Daemon] Started listening for hardware telemetry...")
-    client.loop_forever()
 
 if __name__ == "__main__":
-    start_mqtt_listener()
+    main()

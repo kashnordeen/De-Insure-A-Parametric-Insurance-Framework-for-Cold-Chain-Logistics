@@ -1,60 +1,38 @@
-"""
-De-Insure 2-of-3 Multi-Oracle Consensus Test Suite
-Tests Oracle Node A, B, C evaluations and 2-of-3 consensus threshold execution.
-"""
-
-import sys
-import os
 import unittest
-import time
-
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from oracle.consensus_engine import ConsensusEngine
+from tests.signing import PUBLIC_KEY, sign_packet
+
 
 class TestOracleConsensus(unittest.TestCase):
-    def setUp(self):
-        self.engine = ConsensusEngine()
+    def test_optimal_shipment_rejected(self):
+        result = ConsensusEngine().evaluate_journey_packet(
+            sign_packet(device_id="consensus-normal", nonce=500001, temp=4.5),
+            [4.2, 4.8, 5.0], PUBLIC_KEY,
+        )
+        self.assertFalse(result["consensus_reached"])
 
-    def test_optimal_shipment_consensus_rejection(self):
-        packet = {
-            "data": {
-                "device_id": "ESP32_CONS_01",
-                "seq": 1,
-                "nonce": 500001,
-                "ts": time.time(),
-                "temp": 4.5,
-                "hum": 55.0,
-                "lat": 30.3528,
-                "lng": 76.3598,
-                "battery": 98
-            },
-            "sig": "3044022011223344556677889900aabbccddeeff"
-        }
-        res = self.engine.evaluate_journey_packet(packet, temp_history=[4.2, 4.5, 4.8, 5.0])
-        self.assertFalse(res["consensus_reached"])
-        self.assertEqual(res["spoilage_votes"], 0)
-        self.assertEqual(res["status"], "CLAIM_REJECTED")
+    def test_critical_spike_approved(self):
+        result = ConsensusEngine().evaluate_journey_packet(
+            sign_packet(device_id="consensus-spike", nonce=500002, temp=22.5),
+            [16.0, 18.5, 20.2], PUBLIC_KEY,
+        )
+        self.assertTrue(result["consensus_reached"])
+        self.assertEqual(result["spoilage_votes"], 2)
 
-    def test_critical_thermal_spike_consensus_approval(self):
-        packet = {
-            "data": {
-                "device_id": "ESP32_CONS_01",
-                "seq": 2,
-                "nonce": 500002,
-                "ts": time.time(),
-                "temp": 22.5,  # Exceeds 15.0°C threshold
-                "hum": 85.0,
-                "lat": 30.3528,
-                "lng": 76.3598,
-                "battery": 95
-            },
-            "sig": "3044022011223344556677889900aabbccddeeff"
-        }
-        res = self.engine.evaluate_journey_packet(packet, temp_history=[16.0, 18.5, 20.2, 22.5])
-        self.assertTrue(res["consensus_reached"])
-        self.assertGreaterEqual(res["spoilage_votes"], 2)
-        self.assertEqual(res["status"], "CLAIM_APPROVED")
+    def test_bad_security_gate_blocks_claim(self):
+        packet = sign_packet(device_id="consensus-tampered", nonce=500003, temp=22.5)
+        packet["sig"] = "00"
+        result = ConsensusEngine().evaluate_journey_packet(packet, [22.5], PUBLIC_KEY)
+        self.assertFalse(result["consensus_reached"])
+        self.assertEqual(len(result["node_evaluations"]), 1)
+
+    def test_humidity_failure_cannot_authorize_claim(self):
+        result = ConsensusEngine().evaluate_journey_packet(
+            sign_packet(temp=23, hum=None, hum_status="SENSOR_ERROR"), [23, 24], PUBLIC_KEY,
+        )
+        self.assertFalse(result["consensus_reached"])
+
 
 if __name__ == "__main__":
     unittest.main()

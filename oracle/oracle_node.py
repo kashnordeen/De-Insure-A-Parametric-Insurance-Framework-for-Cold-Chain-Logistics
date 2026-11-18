@@ -1,6 +1,5 @@
 """
-De-Insure Independent Oracle Worker Node Service
-Runs 3 Independent Oracle Worker Nodes (Node A, Node B, Node C).
+De-Insure specialized oracle checks (A: security, B: ML, C: thermal policy).
 """
 
 import sys
@@ -65,12 +64,15 @@ class OracleNode:
             # Node B: PyTorch ML Spoilage Probability Risk Inference
             data = raw_telemetry_packet.get("data", raw_telemetry_packet)
             current_temp = data.get("temp", None)
+            if current_temp is None or data.get("hum") is None:
+                return {"node_id": self.node_id, "node_name": self.node_name,
+                        "vote": False, "reason": "Required sensor unavailable", "confidence": 0.0}
             
             history = temp_history if temp_history else []
             if current_temp is not None:
                 history = history + [current_temp]
 
-            prob, is_spoilage_risk = predict_spoilage_risk(history)
+            prob, is_spoilage_risk = predict_spoilage_risk(history, data.get("hum"))
 
             return {
                 "node_id": self.node_id,

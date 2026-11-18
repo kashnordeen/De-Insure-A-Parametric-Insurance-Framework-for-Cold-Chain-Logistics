@@ -1,5 +1,6 @@
-require("@nomicfoundation/hardhat-toolbox");
-try { require("dotenv").config({ path: "../.env" }); } catch (e) {}
+require("@nomicfoundation/hardhat-ethers");
+require("@nomicfoundation/hardhat-chai-matchers");
+require("dotenv").config({ path: "../.env", quiet: true });
 
 module.exports = {
   solidity: {

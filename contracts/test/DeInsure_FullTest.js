@@ -37,18 +37,19 @@ describe("DeInsure Smart Contract Unit & Security Test Suite", function () {
     expect(await deInsure.currentState()).to.equal(2); // State.Active_Transit
   });
 
-  it("Should execute 2-of-3 Multi-Sig Consensus and settle claim payout", async function () {
+  it("requires all three specialized oracle attestations to settle the claim", async function () {
     await deInsure.connect(insurer).fundEscrow({ value: coverage });
     await deInsure.connect(client).payPremium({ value: premium });
 
     const dummyHash = ethers.keccak256(ethers.toUtf8Bytes("telemetry_payload_001"));
 
     // Oracle 1 votes YES
-    await deInsure.connect(oracle1).submitSpoilageVote(1, true, dummyHash, "0x", insurer.address);
+    await deInsure.connect(oracle1).submitSpoilageVote(1, true, dummyHash);
     expect(await deInsure.currentState()).to.equal(2); // Still Active_Transit (1/3 vote)
 
-    // Oracle 2 votes YES -> 2/3 consensus reached -> State Settled_Claim
-    await expect(deInsure.connect(oracle2).submitSpoilageVote(1, true, dummyHash, "0x", insurer.address))
+    // Oracle 2 approves; Oracle 3 is still required before settlement.
+    await deInsure.connect(oracle2).submitSpoilageVote(1, true, dummyHash);
+    await expect(deInsure.connect(oracle3).submitSpoilageVote(1, true, dummyHash))
       .to.emit(deInsure, "ClaimSettled")
       .withArgs(client.address, coverage);
 
@@ -62,7 +63,7 @@ describe("DeInsure Smart Contract Unit & Security Test Suite", function () {
     const dummyHash = ethers.keccak256(ethers.toUtf8Bytes("telemetry_payload_001"));
 
     await expect(
-      deInsure.connect(unauthorizedUser).submitSpoilageVote(1, true, dummyHash, "0x", insurer.address)
+      deInsure.connect(unauthorizedUser).submitSpoilageVote(1, true, dummyHash)
     ).to.be.revertedWith("Not an authorized oracle node");
   });
 
@@ -72,10 +73,10 @@ describe("DeInsure Smart Contract Unit & Security Test Suite", function () {
 
     const dummyHash = ethers.keccak256(ethers.toUtf8Bytes("telemetry_payload_001"));
 
-    await deInsure.connect(oracle1).submitSpoilageVote(1, true, dummyHash, "0x", insurer.address);
+    await deInsure.connect(oracle1).submitSpoilageVote(1, true, dummyHash);
 
     await expect(
-      deInsure.connect(oracle1).submitSpoilageVote(1, true, dummyHash, "0x", insurer.address)
+      deInsure.connect(oracle1).submitSpoilageVote(1, true, dummyHash)
     ).to.be.revertedWith("Oracle node already voted for this journey");
   });
 });
