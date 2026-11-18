@@ -44,6 +44,8 @@ Telemetry is signed over the exact `signed_payload` JSON string. Packets without
 
 Both firmware folders pin `espressif32@8.0.0`. After provisioning `secrets.h`, build each with `python -m platformio run -d device` and `python -m platformio run -d firmware`. The dashboard renders zero latitude/longitude as valid coordinates and adds a chart/log entry once per new packet.
 
+Install hardware tooling with `.\.venv\Scripts\python.exe -m pip install -r firmware\requirements.txt`. Run `.\.venv\Scripts\python.exe firmware\device_preflight.py` to check the local public key and enumerate USB ports without opening one. After connecting the ESP32, add `--monitor --seconds 20` to verify signed packets without flashing or submitting claims. See `docs/device-validation.md` for the physical validation sequence.
+
 ## Verify
 
 ```powershell
@@ -62,3 +64,5 @@ The EVM verification owns a temporary localhost node, refuses an occupied port 8
 The saved ML model and scaler were trained on generated data. Preprocessing is fitted within each validation fold, then the matched deployment pair is retrained on the complete synthetic dataset. Retrain with `.\.venv\Scripts\python.exe ml\train.py`. Cross-validation scores describe that synthetic dataset only; physical-device performance, real cargo spoilage prediction, battery life, and latency targets require separate measurements. The dashboard does not estimate remaining shelf life.
 
 See `docs/stabilization-2026-11-18.md` for the repair verification and remaining development-tool advisories.
+
+Both JavaScript projects pin npm 12.2.0 and block dependency lifecycle scripts with `.npmrc`. Use `npm ci --ignore-scripts` for reproducible installs. Explicit commands such as `npm test` and `npm run build` remain available.

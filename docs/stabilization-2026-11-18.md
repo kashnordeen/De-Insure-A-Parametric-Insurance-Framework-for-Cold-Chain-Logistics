@@ -18,7 +18,7 @@ Scope: repair the existing local prototype and review the accumulated uncommitte
 
 | Check | Result |
 |---|---|
-| Python unit/integration suite | 40 passed |
+| Python unit/integration suite | 48 passed, including 8 USB preflight tests |
 | Solidity contract suite | 14 passed; fresh Solidity 0.8.24 compilation |
 | Dashboard Node suite | 16 passed |
 | Dashboard production build | Passed on Vite 6.4.6; initial JavaScript ~275 kB |
@@ -34,7 +34,15 @@ The browser used isolated fixtures with generated test keys and a temporary data
 
 The dashboard moved from Vite 5.4.21 to patched Vite 6.4.6 with a compatible React plugin. This fixes the reported development-server file-access/Windows editor advisories. `npm run dev` binds to loopback. The unused aggregate Hardhat toolbox was replaced by the two plugins used by this repository, removing 387 packages; Hardhat remains on compatible version 2.29.2. The missing direct `dotenv` dependency is now declared.
 
-`npm audit --omit=dev` reports **zero production dependency vulnerabilities** in both JavaScript projects. The complete audit is **not clean**: dashboard tooling reports 4 high findings through the unpatched `picomatch` glob chain; contract tooling reports 22 findings (13 low, 3 moderate, 6 high), down from 62 including one critical. Remaining roots include `picomatch`, `elliptic`, `cookie`, `tmp`, and Mocha serialization/glob dependencies. These are development dependencies; do not expose local tooling to untrusted projects or glob patterns. No forced major upgrade or advisory suppression was applied. A separately verified Hardhat 3 migration and upstream patches remain maintenance work.
+`npm audit --omit=dev` reports **zero production dependency vulnerabilities** in both JavaScript projects. The complete audit is **not clean**: dashboard tooling reports 4 high findings through `picomatch`; contract tooling now reports 13 findings (7 low, 6 high), down from 22 after the first repair and 62 including one critical originally. The remaining root advisories are `picomatch` (high, GHSA-fc5q-39xc-vjpf) and `elliptic` (low, GHSA-848j-6mx2-7j84). As checked on 18 November 2026, the registry's latest versions are still within the affected ranges. Most findings are dependent packages inheriting those two advisories.
+
+Follow-up patches use overrides scoped beneath Hardhat: Sentry's `cookie` 0.7.2; Mocha's `diff` 8.0.3, `glob` 14.0.6, `minimatch` 11.0.9, `serialize-javascript` 7.1.4; solc's `tmp` 0.2.7. The consumed APIs remain compatible in the normal and parallel contract suites and the real local EVM verification. These overrides do not suppress advisory reporting or replace cryptographic implementations.
+
+Both independent JavaScript projects declare npm 12.2.0 and commit `.npmrc` with `ignore-scripts=true`. Clean `npm ci --ignore-scripts` installs passed; the contract suite and dashboard suite/build passed afterward. No dependency lifecycle script needs blanket approval for these checks.
+
+Registry verification also passed: all 233 audited contract-tool packages and all 82 audited dashboard packages have verified registry signatures. Attestations were verified for 46 and 35 packages respectively.
+
+Remaining advisory reachability: glob patterns come from trusted local project/test configuration and tooling commands, not the telemetry API; the elliptic path is Hardhat's development dependency on ethers v5, while application transactions use ethers v6/Web3. Keep development tooling on loopback and do not process untrusted projects/glob patterns or use public local-test keys with real funds. No forced major upgrade was applied. Review these deferrals by **18 December 2026**, or earlier when patched upstream releases appear.
 
 ## Limits
 
