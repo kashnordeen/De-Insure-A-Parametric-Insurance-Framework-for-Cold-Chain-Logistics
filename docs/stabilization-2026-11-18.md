@@ -18,7 +18,7 @@ Scope: repair the existing local prototype and review the accumulated uncommitte
 
 | Check | Result |
 |---|---|
-| Python unit/integration suite | 48 passed, including 8 USB preflight tests |
+| Python unit/integration suite | 50 passed, including 10 USB preflight tests |
 | Solidity contract suite | 14 passed; fresh Solidity 0.8.24 compilation |
 | Dashboard Node suite | 16 passed |
 | Dashboard production build | Passed on Vite 6.4.6; initial JavaScript ~275 kB |
@@ -46,6 +46,6 @@ Remaining advisory reachability: glob patterns come from trusted local project/t
 
 ## Limits
 
-Physical sensor calibration, real battery/charging behavior, actual device-to-AWS operation, credential rotation, and real cargo performance have not been established by these software checks. Previously committed credentials must be rotated before external use. No public deployment, real-money transaction, or hardware flashing was performed.
+The later connected-device session repaired and flashed the watchdog-failing program after explicit approval. USB signing and temperature/humidity availability were confirmed; see `hardware-check-2026-11-18.md` for the image/backup hashes and observed results. Calibration, real battery/charging behavior, GPS reception, actual device-to-AWS delivery, credential rotation, and real cargo performance remain unverified. Previously committed credentials must be rotated before external use. No public deployment or real-money transaction was performed.
 
 The local `graphify-out/` map and report persist as ignored analysis artifacts. The report discloses missing Solidity structural parsing, unresolved external references, self-loops, and collapsed edges; it is a navigation aid rather than evidence that the application is correct. Semantic token usage was unavailable and is recorded as unmeasured.

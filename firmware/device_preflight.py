@@ -47,11 +47,26 @@ def packet_lines(chunks, max_length=8192):
 
 def inspect_packets(lines, public_key, expected_device_id):
     reasons = Counter()
+    diagnostics = Counter()
     seen = set()
     valid = duplicates = 0
     last_reading = None
     for line in lines:
         if not line.startswith("{"):
+            if "Task watchdog got triggered" in line:
+                diagnostics["watchdog_timeout"] += 1
+            elif "rst:" in line and "boot:" in line:
+                diagnostics["device_reset"] += 1
+            elif "ECDSA signing failed" in line or "signing key unavailable" in line:
+                diagnostics["signing_unavailable"] += 1
+            elif "Telemetry publish failed" in line:
+                diagnostics["mqtt_publish_failure"] += 1
+            elif "Wi-Fi disconnected; telemetry waiting" in line:
+                diagnostics["wifi_unavailable"] += 1
+            elif "Network time unavailable; telemetry waiting" in line:
+                diagnostics["time_unavailable"] += 1
+            elif "AWS MQTT connection failed; will retry" in line:
+                diagnostics["mqtt_connect_failure"] += 1
             continue  # Boot/status text is not telemetry and is never executed.
         try:
             packet = json.loads(line)
@@ -78,7 +93,7 @@ def inspect_packets(lines, public_key, expected_device_id):
         }
     return {"valid_packets": valid, "duplicate_packets": duplicates,
             "rejected_packets": sum(reasons.values()), "rejection_reasons": dict(reasons),
-            "last_reading": last_reading}
+            "diagnostic_counts": dict(diagnostics), "last_reading": last_reading}
 
 
 def open_monitor(port, serial_factory=None):

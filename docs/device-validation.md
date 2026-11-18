@@ -15,6 +15,8 @@ If more than one supported adapter is found, add the actual enumerated port, for
 
 Exit codes: `0` for a detected candidate (list mode) or at least one valid packet (monitor mode); `1` for missing Python dependencies; `2` for missing/ambiguous ports, invalid local public key, or serial access errors; `3` when capture finishes with no valid signed packets. A successful capture can still report individual rejected packets or unavailable sensors; inspect those counts and statuses.
 
+When no signed packets arrive, `diagnostic_counts` identifies recognized watchdog timeouts, resets, signing failures, and MQTT publish failures. It reports counts rather than arbitrary boot text, credentials, or full serial logs.
+
 ## Checks requiring the connected board
 
 1. Verify stable serial output, recent timestamps, expected device identity, signature validity, and distinct packet nonces. The summary omits raw payloads, full signatures, and precise GPS coordinates.

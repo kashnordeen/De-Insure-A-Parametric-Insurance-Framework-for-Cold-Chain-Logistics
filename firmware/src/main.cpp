@@ -450,14 +450,25 @@ void connectAWS() {
             Serial.println("MQTT packet buffer unavailable");
             return;
         }
-        mqttClient.connect(mqtt_client_id);
+        if (!mqttClient.connect(mqtt_client_id)) {
+            Serial.println("AWS MQTT connection failed; will retry");
+        }
     }
 }
 
 void publishTelemetryPacket() {
     if (!crypto_ready) return;
     time_t epoch = time(nullptr);
-    if (epoch < 1000000000) return; // Never publish unverifiable timestamps.
+    if (epoch < 1000000000) {
+        static unsigned long last_wait_notice = 0;
+        if (millis() - last_wait_notice >= 10000) {
+            last_wait_notice = millis();
+            Serial.println(WiFi.status() == WL_CONNECTED
+                ? "Network time unavailable; telemetry waiting"
+                : "Wi-Fi disconnected; telemetry waiting");
+        }
+        return; // Never publish unverifiable timestamps.
+    }
     telemetry_seq++;
     uint32_t nonce = esp_random();
 

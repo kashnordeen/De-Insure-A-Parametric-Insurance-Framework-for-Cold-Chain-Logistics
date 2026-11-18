@@ -45,6 +45,21 @@ class DevicePreflightTests(unittest.TestCase):
         self.assertEqual(result["valid_packets"], 0)
         self.assertEqual(result["rejection_reasons"], {"UNEXPECTED_DEVICE": 1})
 
+    def test_silent_telemetry_capture_reports_watchdog_without_raw_boot_logs(self):
+        lines = ["E (20257) task_wdt: Task watchdog got triggered.",
+                 "rst:0xc (SW_CPU_RESET),boot:0x17", "unrelated private boot text"]
+        result = inspect_packets(lines, PUBLIC_KEY, "test-device")
+        self.assertEqual(result["diagnostic_counts"], {"watchdog_timeout": 1, "device_reset": 1})
+        self.assertEqual(result["valid_packets"], 0)
+        self.assertNotIn("private boot text", json.dumps(result))
+
+    def test_network_waiting_states_are_reported_without_credentials(self):
+        result = inspect_packets(["Wi-Fi disconnected; telemetry waiting",
+                                  "Network time unavailable; telemetry waiting",
+                                  "AWS MQTT connection failed; will retry"], PUBLIC_KEY, "test-device")
+        self.assertEqual(result["diagnostic_counts"], {"wifi_unavailable": 1, "time_unavailable": 1,
+                                                       "mqtt_connect_failure": 1})
+
     def test_monitor_sets_control_lines_before_open_and_does_not_write(self):
         class FakeSerial:
             def __init__(self, **kwargs):
