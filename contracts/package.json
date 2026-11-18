@@ -17,5 +17,18 @@
   },
   "dependencies": {
     "@openzeppelin/contracts": "^5.0.0"
+  },
+  "packageManager": "npm@12.2.0",
+  "overrides": {
+    "hardhat": {
+      "@sentry/node": { "cookie": "0.7.2" },
+      "mocha": {
+        "diff": "8.0.3",
+        "glob": "14.0.6",
+        "minimatch": "11.0.9",
+        "serialize-javascript": "7.1.4"
+      },
+      "solc": { "tmp": "0.2.7" }
+    }
   }
 }
