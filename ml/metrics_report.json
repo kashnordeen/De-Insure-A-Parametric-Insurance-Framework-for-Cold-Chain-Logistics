@@ -13,6 +13,11 @@
   ],
   "epochs": 50,
   "k_folds": 5,
+  "seed": 42,
+  "data_source": "synthetic generated scenarios; not field validation",
+  "preprocessing": "fold-local StandardScaler",
+  "final_training_samples": 2500,
+  "final_model": "retrained on all synthetic rows after cross-validation",
   "mean_metrics": {
     "precision": 1.0,
     "recall": 1.0,
