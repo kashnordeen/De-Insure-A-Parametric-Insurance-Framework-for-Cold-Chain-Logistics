@@ -1,127 +1,64 @@
-# 🛡️ De-Insure: Autonomous Cold Chain Parametric Insurance Framework
+# De-Insure
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![PlatformIO](https://img.shields.io/badge/PlatformIO-ESP32-orange.svg)](https://platformio.org/)
-[![AWS IoT Core](https://img.shields.io/badge/AWS-IoT%20Core-yellow.svg)](https://aws.amazon.com/iot-core/)
-[![PyTorch](https://img.shields.io/badge/PyTorch-ML-ee4c2c.svg)](https://pytorch.org/)
-[![Solidity](https://img.shields.io/badge/Solidity-%5E0.8.20-363636.svg)](https://soliditylang.org/)
-[![React](https://img.shields.io/badge/React-18-61dafb.svg)](https://react.dev/)
+De-Insure is a cold-chain telemetry and parametric insurance prototype. An ESP32 publishes signed measurements to AWS IoT Core. The Python service validates each record, stores accepted records in SQLite, estimates spoilage risk with a PyTorch model, and exposes telemetry to a React dashboard. Local Hardhat settlement requires a validated device record, a positive ML decision, and a positive thermal-policy decision on the same record.
 
-**De-Insure** is an enterprise-grade, hardware-to-blockchain parametric insurance ecosystem designed to protect temperature-sensitive cargo (pharmaceuticals, vaccines, perishable foods) during transit. 
+## Start the dashboard locally
 
-By combining real-time IoT physical telemetry, fail-closed sensor policies, hardware ECDSA cryptographic signatures, multi-epoch PyTorch ML spoilage prediction models, and decentralized 2-out-of-3 Oracle consensus, De-Insure automates instant claim payouts (<2 seconds) directly to cargo owners without manual insurance adjuster delays.
+Requirements: Node.js 22/24 with npm, Python 3.13 with the project packages, and the existing AWS IoT certificates if live device telemetry is required.
 
----
-
-## 🌟 Architecture & Enterprise Security Highlights
-
-- 🛰️ **Hardware Fail-Closed Policy (`device/`)**: Physical ESP32 microcontroller with DHT22 temperature/humidity sensing, UART2 GPS tracking, and ADC battery monitoring. Rejects dummy fallbacks—explicitly reports `SENSOR_ERROR`, `GPS_UNAVAILABLE`, and `BATTERY_ERROR`.
-- 🔐 **Anti-Replay & Cryptographic Defense (`ingestion/`)**: Hardware-level ECDSA `secp256k1` digital signatures on SHA-256 telemetry payloads. Nonce bloom filter tracking and a 60-second timestamp freshness window prevent replay and tampering attacks.
-- 🧠 **Multi-Epoch ML Training Pipeline (`ml/`)**: 5-Fold Stratified Cross-Validation across 50 epochs based on WHO/FDA pharmaceutical cold-chain excursion standards (2°C–8°C baseline, Haynes MKT Mean Kinetic Temperature calculations). Exported metrics in `ml/metrics_report.json` report 100% Precision, Recall, F1 Score, and ROC-AUC.
-- ⚡ **3 Independent Oracle Worker Nodes (`oracle/`)**:
-  - **Oracle Node A**: Ingest & ECDSA Crypto / Freshness Validator.
-  - **Oracle Node B**: PyTorch ML Spoilage Evaluator.
-  - **Oracle Node C**: Deterministic Thermal Excursion Policy Validator.
-- 📜 **Hardened EVM Smart Contracts (`contracts/`)**: Solidity `DeInsure.sol` hardened with OpenZeppelin `ReentrancyGuard`, zero-address validation, non-reentrant payouts, and Hardhat test suite (100% pass rate).
-- 📊 **Traceable Web Dashboard (`dashboard/`)**: Interactive React 18 + Vite dashboard with live Leaflet map tracking, 3-Oracle vote status breakdown, and verifiable transaction hashes.
-- 🧪 **Comprehensive Automated Test Suite (`tests/`)**: Automated integration tests covering sensor failures, replay attacks, invalid signatures, 2/3 oracle consensus, and end-to-end parametric claim payouts.
-
----
-
-## 🏗️ System Architecture
-
-```text
-+-----------------------+      MQTT / TLS 1.2     +------------------------+
-|   ESP32 Hardware      | ----------------------> |    AWS IoT Core        |
-| (DHT22, GPS, ECDSA)   |                         |  (Broker & CloudWatch) |
-+-----------------------+                         +------------------------+
-                                                              |
-                                                              v
-+-----------------------+       HTTP / JSON       +------------------------+
-|  React Web Dashboard  | <---------------------- |  Ingestion & DB Engine |
-| (Vite, Leaflet Maps)  |                         |  (Replay & Schema Val) |
-+-----------------------+                         +------------------------+
-                                                              |
-                                                              v
-                                                  +------------------------+
-                                                  |   3 Independent        |
-                                                  |   Oracle Nodes         |
-                                                  | (A: Crypto, B: PyTorch |
-                                                  |  C: Excursion Policy)  |
-                                                  +------------------------+
-                                                              |
-                                                              v 2/3 On-Chain Consensus
-                                                  +------------------------+
-                                                  |  EVM Smart Contracts   |
-                                                  | (ReentrancyGuard)      |
-                                                  +------------------------+
+```powershell
+cd dashboard
+npm install
+cd ..
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r ml\requirements.txt
+.\.venv\Scripts\python.exe run_all.py
 ```
 
----
+On Windows, `start_deinsure.bat` runs the same launcher using the local virtual environment. It checks dependencies, waits for both services to answer, and opens `http://127.0.0.1:5173/`. The local API serves `/health`, `/telemetry`, `/decision`, and `/contract` on port 5001. It remains available when AWS IoT is offline, reconnects automatically, and clears stale risk scores. The role selector is a local demo view, not authentication.
 
-## 📂 Repository Structure
+The Python service reads process environment variables: `DEINSURE_API_PORT` (default `5001`), `DEINSURE_DEVICE_ID` (default `ESP32_DeInsure_001`), `AWS_IOT_ENDPOINT`, and `EVM_RPC_URL` (default `http://127.0.0.1:8545`). The launcher passes the API address to Vite automatically; when running Vite separately, set `VITE_API_BASE_URL` if the API port differs. The root `.env` is used by Hardhat; it is optional for the local Python launcher.
 
-```text
-De-Insure/
-├── device/              # ESP32 firmware, fail-closed drivers, hardware ECDSA signing
-├── ingestion/           # MQTT subscriber, schema validator, anti-replay nonce DB
-├── ml/                  # Real cold-chain WHO/FDA datasets, multi-epoch 5-fold ML pipeline
-├── oracle/              # 3 Independent Oracle Worker Services & 2/3 Consensus Engine
-├── contracts/           # Hardhat Solidity smart contracts, tests, & testnet deployers
-├── dashboard/           # React 18 + Vite dashboard with 3-Oracle vote breakdown & logs
-├── tests/               # Automated test suite (crypto, sensors, consensus, E2E)
-├── start_deinsure.bat   # Windows 1-Click Startup Launcher
-├── run_all.py           # Cross-Platform Master System Launcher
-└── README.md            # Project Documentation
-```
+For a local contract demo, start a Hardhat node in a separate terminal, deploy on the **localhost** network, and fund and activate the policy before submitting signed telemetry:
 
----
-
-## 🧪 Testing Suite
-
-### 1. Run Smart Contract Unit Tests (Hardhat)
-```bash
+```powershell
 cd contracts
-npx hardhat test
-```
-*Output: 10 passing tests (100% success).*
-
-### 2. Run Multi-Epoch ML Training & Cross-Validation
-```bash
-python ml/train.py
-```
-*Output: Saves model weights to `ml/spoilage_nn.pth` and metrics report to `ml/metrics_report.json`.*
-
-### 3. Run Python Security, Sensor Failure, & E2E Tests
-```bash
-python -m unittest discover -s tests -v
-```
-*Output: 7 passing integration & security tests.*
-
----
-
-## 🚀 Quick Start & How to Run
-
-### ⚡ Method 1: 1-Click Launch (Recommended for Windows)
-
-Double-click the included batch launcher script in the project root:
-
-```cmd
-start_deinsure.bat
+npm ci
+npx hardhat node --hostname 127.0.0.1
+# In another terminal in contracts/:
+npx hardhat run scripts/deploy.js --network localhost
+npx hardhat run scripts/activate_local.js --network localhost
 ```
 
----
+The local node's accounts are public test accounts. Never use them with real funds. Deployment manifests and telemetry databases are local runtime files ignored by Git; after restarting Hardhat, deploy again. Automatic submission is restricted to local Hardhat. A claim starts only when the policy is active and the signed capture timestamp is at or after activation. Missing/inactive policies do not queue evidence for later retroactive coverage.
 
-### 🐍 Method 2: Python Master Launcher (Cross-Platform)
+For an active policy, approved evidence is journaled before submitting votes. An interrupted claim stays `SETTLEMENT_PENDING` and retries the original record, including after a backend restart. The journal is bound to the deployment manifest; a replacement deployment does not inherit earlier evidence or in-memory temperature history. Three positive votes must attest the same record. Healthy observations do not consume later claim votes, and safe completion is blocked while a claim is being attested.
 
-Runs seamlessly on Windows, macOS, and Linux:
+`deploy_testnet.js` uses the same deployment format as `deploy.js` and does not fund escrow. Public-network deployment requires an explicitly supplied client and three oracle addresses (see `.env.example`); automatic public-network oracle settlement remains a later stage.
 
-```bash
-python run_all.py
+## Device setup
+
+The firmware in `device/` and `firmware/` reads each folder's ignored `src/secrets.h`. Local headers were created during this repair; `src/secrets.example.h` shows the required names for a fresh checkout. The backend verifies signatures against `ml/certs/device_public.pem`. Provision each physical device with a valid secp256k1 private key and matching public key. The previous signing key in the source was malformed. Credentials previously committed to Git history must be rotated before using this outside a local prototype.
+
+Telemetry is signed over the exact `signed_payload` JSON string. Packets without a verifiable signature, recent Unix timestamp, matching configured device identity, numeric sequence/nonce, and valid sensor values are rejected before storage or inference. Validation has no side effects; ingestion atomically stores each record and its replay marker. Replayed and older records cannot change live decisions. A sensor failure can be displayed, but it cannot authorize a claim. Missing battery readings are sent as `null` with `BATTERY_UNAVAILABLE`; charging detection remains a voltage-based estimate.
+
+Both firmware folders pin `espressif32@8.0.0`. After provisioning `secrets.h`, build each with `python -m platformio run -d device` and `python -m platformio run -d firmware`. The dashboard renders zero latitude/longitude as valid coordinates and adds a chart/log entry once per new packet.
+
+## Verify
+
+```powershell
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
+cd contracts
+npm test
+cd ..\dashboard
+npm test
+npm run build
+cd ..
+.\.venv\Scripts\python.exe -B tests\verify_local_evm.py
 ```
 
----
+The EVM verification owns a temporary localhost node, refuses an occupied port 8545, isolates its database and generated keys, and restores the existing local deployment manifest. It checks healthy readings, invalid signatures, interrupted vote recovery, one exact payout, and replay rejection. It never uses real funds or AWS.
 
-## 📄 License
+The saved ML model and scaler were trained on generated data. Preprocessing is fitted within each validation fold, then the matched deployment pair is retrained on the complete synthetic dataset. Retrain with `.\.venv\Scripts\python.exe ml\train.py`. Cross-validation scores describe that synthetic dataset only; physical-device performance, real cargo spoilage prediction, battery life, and latency targets require separate measurements. The dashboard does not estimate remaining shelf life.
 
-Distributed under the MIT License. See `LICENSE` for more information.
+See `docs/stabilization-2026-11-18.md` for the repair verification and remaining development-tool advisories.

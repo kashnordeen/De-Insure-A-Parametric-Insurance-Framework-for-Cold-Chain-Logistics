@@ -1,55 +1,86 @@
-"""
-De-Insure Cross-Platform Master Launcher
-Launches:
-1. Ingestion Server & SQLite Telemetry Persistence (Port 5001)
-2. 3 Independent Oracle Worker Nodes (Node A, Node B, Node C)
-3. React + Vite Web Dashboard (Port 5173)
-"""
+"""Start the local telemetry API and dashboard, checking each service first."""
 
+import argparse
 import os
-import sys
+import shutil
 import subprocess
+import sys
 import time
+import urllib.error
+import urllib.request
 import webbrowser
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parent
+PYTHON = ROOT / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+API_BASE_URL = f"http://127.0.0.1:{int(os.getenv('DEINSURE_API_PORT', '5001'))}"
+API_URL = API_BASE_URL + "/health"
+DASHBOARD_URL = "http://127.0.0.1:5173/"
+
+
+def wait_for(url, process, seconds=20):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(f"Service exited with code {process.returncode}: {url}")
+        try:
+            with urllib.request.urlopen(url, timeout=1) as response:
+                if response.status == 200:
+                    return
+        except (OSError, urllib.error.URLError):
+            time.sleep(0.3)
+    raise RuntimeError(f"Service did not become ready: {url}")
+
 
 def main():
-    root_dir = os.path.dirname(os.path.abspath(__file__))
-    print("=" * 65)
-    print("  De-Insure Enterprise Master System Launcher")
-    print("=" * 65)
-
-    python_exe = sys.executable
-
-    # 1. Start Ingestion API Daemon (Port 5001)
-    print("\n[1/3] Launching AWS IoT Telemetry Ingestion & Oracle Server (Port 5001)...")
-    ingestion_cmd = [python_exe, os.path.join(root_dir, "ml", "oracle_aws.py")]
-    ingestion_proc = subprocess.Popen(ingestion_cmd, cwd=root_dir)
-
-    time.sleep(2)
-
-    # 2. Start Dashboard Dev Server (Port 5173)
-    dashboard_dir = os.path.join(root_dir, "dashboard")
-    print("[2/3] Launching React + Vite Web Dashboard (Port 5173)...")
-    npm_cmd = "npm run dev"
-    dashboard_proc = subprocess.Popen(npm_cmd, shell=True, cwd=dashboard_dir)
-
-    time.sleep(3)
-
-    # 3. Open Web Dashboard in Browser
-    print("[3/3] Opening Web Dashboard at http://localhost:5173/ ...")
-    webbrowser.open("http://localhost:5173/")
-
-    print("\n[SYSTEM ACTIVE] All De-Insure services are running smoothly.")
-    print("Press Ctrl+C in this terminal to shut down all background services.\n")
-
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--no-browser", action="store_true")
+    args = parser.parse_args()
+    python = str(PYTHON if PYTHON.is_file() else sys.executable)
+    node = shutil.which("node")
+    if not node:
+        raise RuntimeError("Node.js is missing. Install it before starting the dashboard.")
+    if not (ROOT / "dashboard" / "node_modules" / "vite").is_dir():
+        raise RuntimeError("Dashboard packages are missing. Run npm install in dashboard/.")
+    check = subprocess.run([python, "-B", "-c", "import torch, web3, paho.mqtt.client, cryptography"],
+                           capture_output=True, text=True)
+    if check.returncode:
+        raise RuntimeError("Python packages are missing. Install ml/requirements.txt, web3, and cryptography into .venv.\n" + check.stderr)
+    processes = []
     try:
-        while True:
-            time.sleep(1)
-    except KeyboardInterrupt:
-        print("\nShutting down De-Insure background services...")
-        ingestion_proc.terminate()
-        dashboard_proc.terminate()
-        print("Shutdown complete.")
+        api = subprocess.Popen([python, "-B", str(ROOT / "ml" / "oracle_aws.py")], cwd=ROOT)
+        processes.append(api)
+        wait_for(API_URL, api)
+        print(f"Telemetry API ready: {API_URL}", flush=True)
+        dashboard = subprocess.Popen(
+            [node, str(ROOT / "dashboard" / "node_modules" / "vite" / "bin" / "vite.js"),
+             "--host", "127.0.0.1", "--port", "5173", "--strictPort"],
+            cwd=ROOT / "dashboard", env={**os.environ, "VITE_API_BASE_URL": API_BASE_URL},
+        )
+        processes.append(dashboard)
+        wait_for(DASHBOARD_URL, dashboard)
+        print(f"Dashboard ready: {DASHBOARD_URL}", flush=True)
+        if not args.no_browser:
+            webbrowser.open(DASHBOARD_URL)
+        while all(process.poll() is None for process in processes):
+            time.sleep(0.5)
+        raise RuntimeError("A local service stopped unexpectedly")
+    finally:
+        for process in reversed(processes):
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
+
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (RuntimeError, KeyboardInterrupt) as error:
+        if str(error):
+            print(f"Startup stopped: {error}", file=sys.stderr)
+        sys.exit(1 if not isinstance(error, KeyboardInterrupt) else 0)

@@ -18,16 +18,19 @@ REQUIRED_PYTHON_PKGS = [
     ("imbalanced-learn", "imblearn"),
     ("paho-mqtt", "paho.mqtt"),
     ("web3", "web3"),
-    ("eth-account", "eth_account")
+    ("eth-account", "eth_account"),
+    ("cryptography", "cryptography")
 ]
 
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
+LOCAL_PYTHON = os.path.join(ROOT_DIR, ".venv", "Scripts", "python.exe") if os.name == "nt" else os.path.join(ROOT_DIR, ".venv", "bin", "python")
+RUNTIME_PYTHON = LOCAL_PYTHON if os.path.isfile(LOCAL_PYTHON) else sys.executable
 DASHBOARD_DIR = os.path.join(ROOT_DIR, "dashboard")
 CONTRACTS_DIR = os.path.join(ROOT_DIR, "contracts")
 ML_DIR = os.path.join(ROOT_DIR, "ml")
 ENV_FILE = os.path.join(ROOT_DIR, ".env")
 ENV_EXAMPLE = os.path.join(ROOT_DIR, ".env.example")
-DEPLOYED_CONTRACT = os.path.join(CONTRACTS_DIR, "deployed_contract.json")
+DEPLOYED_CONTRACT = os.path.join(CONTRACTS_DIR, "deployed_contract.local.json")
 
 class DeInsureSetupApp:
     def __init__(self, root):
@@ -89,7 +92,7 @@ class DeInsureSetupApp:
         self.lbl_dash_deps.pack(anchor="w", pady=2)
         self.lbl_env = ttk.Label(pkg_group, text="Environment Configuration (.env): Checking...", style="Item.TLabel")
         self.lbl_env.pack(anchor="w", pady=2)
-        self.lbl_contract = ttk.Label(pkg_group, text="Smart Contract JSON (deployed_contract.json): Checking...", style="Item.TLabel")
+        self.lbl_contract = ttk.Label(pkg_group, text="Local Smart Contract JSON: Checking...", style="Item.TLabel")
         self.lbl_contract.pack(anchor="w", pady=2)
 
         # Section 3: Action Buttons Bar
@@ -129,13 +132,16 @@ class DeInsureSetupApp:
         self.log_msg("De-Insure Setup Tool Initialized. Scanning system...\n")
 
     def log_msg(self, msg):
+        if threading.current_thread() is not threading.main_thread():
+            self.root.after(0, self.log_msg, msg)
+            return
         self.log_text.insert(tk.END, msg + "\n")
         self.log_text.see(tk.END)
 
     def run_command(self, cmd, cwd=None):
-        self.log_msg(f"> Executing: {cmd}")
+        self.log_msg(f"> Executing: {subprocess.list2cmdline(cmd)}")
         process = subprocess.Popen(
-            cmd, cwd=cwd, shell=True,
+            cmd, cwd=cwd,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
         )
         for line in iter(process.stdout.readline, ''):
@@ -168,8 +174,9 @@ class DeInsureSetupApp:
         self.find_and_register_node_path()
 
         # 1. Check Python
-        py_ver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
-        if sys.version_info.major >= 3:
+        version_check = subprocess.run([RUNTIME_PYTHON, "--version"], capture_output=True, text=True)
+        py_ver = (version_check.stdout.strip() or version_check.stderr.strip()).removeprefix("Python ")
+        if version_check.returncode == 0:
             self.lbl_python.config(text=f"Python: ✅ INSTALLED (v{py_ver})", foreground="#4ade80")
             self.statuses['python'] = True
         else:
@@ -198,8 +205,9 @@ class DeInsureSetupApp:
         missing_py_pkgs = []
         for pkg_name, module_name in REQUIRED_PYTHON_PKGS:
             try:
-                __import__(module_name)
-            except ImportError:
+                subprocess.run([RUNTIME_PYTHON, "-c", f"import {module_name}"], check=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except (subprocess.CalledProcessError, OSError):
                 missing_py_pkgs.append(pkg_name)
 
         if not missing_py_pkgs:
@@ -231,10 +239,10 @@ class DeInsureSetupApp:
 
         # 7. Check Deployed Contract JSON
         if os.path.exists(DEPLOYED_CONTRACT):
-            self.lbl_contract.config(text="Smart Contract JSON: ✅ DEPLOYED CONTRACT FOUND", foreground="#4ade80")
+            self.lbl_contract.config(text="Smart Contract JSON: ✅ DEPLOYMENT FILE FOUND (chain not checked)", foreground="#4ade80")
             self.statuses['contract'] = True
         else:
-            self.lbl_contract.config(text="Smart Contract JSON: ⚠️ MISSING contracts/deployed_contract.json", foreground="#fbbf24")
+            self.lbl_contract.config(text="Smart Contract JSON: ⚠️ MISSING contracts/deployed_contract.local.json", foreground="#fbbf24")
             self.statuses['contract'] = False
 
         # Status Summary
@@ -242,8 +250,7 @@ class DeInsureSetupApp:
             self.statuses.get('python') and
             self.statuses.get('node') and
             self.statuses.get('py_pkgs') and
-            self.statuses.get('dashboard') and
-            self.statuses.get('env')
+            self.statuses.get('dashboard')
         )
         if all_ready:
             self.log_msg("✅ ALL SYSTEM CHECKS PASSED! Click 'START DE-INSURE PLATFORM' to run.")
@@ -264,21 +271,22 @@ class DeInsureSetupApp:
             messagebox.showerror("Error", ".env.example file was not found in the root directory.")
 
     def on_fix_dependencies(self):
+        self.btn_fix.config(state="disabled")
+        self.btn_launch.config(state="disabled")
         def worker():
-            self.btn_fix.config(state="disabled")
-            self.btn_launch.config(state="disabled")
 
             # 1. Install missing Python packages
             missing_py_pkgs = []
             for pkg_name, module_name in REQUIRED_PYTHON_PKGS:
                 try:
-                    __import__(module_name)
-                except ImportError:
+                    subprocess.run([RUNTIME_PYTHON, "-c", f"import {module_name}"], check=True,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                except (subprocess.CalledProcessError, OSError):
                     missing_py_pkgs.append(pkg_name)
 
             if missing_py_pkgs:
                 self.log_msg(f"\n📦 Installing Python packages: {' '.join(missing_py_pkgs)}...")
-                cmd = f'"{sys.executable}" -m pip install ' + ' '.join(missing_py_pkgs)
+                cmd = [RUNTIME_PYTHON, "-m", "pip", "install", "-r", os.path.join(ML_DIR, "requirements.txt")]
                 self.run_command(cmd)
 
             # 2. Install Dashboard node_modules if missing
@@ -286,7 +294,7 @@ class DeInsureSetupApp:
             if not os.path.exists(dash_node_modules):
                 if self.statuses.get('node') and self.statuses.get('npm'):
                     self.log_msg("\n📦 Installing React Dashboard Node.js modules (npm install)...")
-                    self.run_command("npm install", cwd=DASHBOARD_DIR)
+                    self.run_command([shutil.which("npm.cmd" if os.name == "nt" else "npm"), "install"], cwd=DASHBOARD_DIR)
                 else:
                     self.log_msg("❌ Cannot install dashboard dependencies because Node.js or npm is missing.")
 
@@ -316,24 +324,8 @@ class DeInsureSetupApp:
 
         self.log_msg("\n🚀 Launching De-Insure Parametric Platform...")
 
-        # 1. Launch Oracle Service
-        oracle_script = os.path.join(ML_DIR, "oracle_aws.py")
-        self.log_msg("[1/2] Starting Telemetry Oracle API daemon (Port 5001)...")
-        subprocess.Popen([sys.executable, oracle_script])
-
-        # 2. Launch Vite React Dashboard
-        self.log_msg("[2/2] Starting React Web Dashboard (Port 5173)...")
-        subprocess.Popen("npm run dev", cwd=DASHBOARD_DIR, shell=True)
-
-        # 3. Open Browser
-        time.sleep(3)
-        webbrowser.open("http://localhost:5173/")
-        self.log_msg("\n========================================================")
-        self.log_msg("  DE-INSURE PLATFORM IS NOW OPERATIONAL!")
-        self.log_msg("  - Web Dashboard: http://localhost:5173/")
-        self.log_msg("  - Telemetry Oracle: http://127.0.0.1:5001/telemetry")
-        self.log_msg("========================================================\n")
-        messagebox.showinfo("De-Insure Running", "De-Insure Platform launched!\n\nDashboard: http://localhost:5173\nOracle API: http://127.0.0.1:5001/telemetry")
+        self.log_msg("Starting the checked local launcher. It will open the browser after both services respond.")
+        subprocess.Popen([RUNTIME_PYTHON, os.path.join(ROOT_DIR, "run_all.py")], cwd=ROOT_DIR)
 
 if __name__ == "__main__":
     root = tk.Tk()

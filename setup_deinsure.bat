@@ -1,12 +1,17 @@
 @echo off
 title De-Insure System Readiness & Setup Launcher
 color 0A
+cd /d "%~dp0"
 echo ========================================================
 echo   DE-INSURE PORTABLE SYSTEM READINESS & SETUP LAUNCHER
 echo ========================================================
 echo.
 
 :: 1. Try 'python' command
+if exist ".venv\Scripts\python.exe" (
+    set "PY_CMD=%~dp0.venv\Scripts\python.exe"
+    goto RUN_CHECKER
+)
 python --version >nul 2>&1
 if %errorlevel% equ 0 (
     echo [INFO] Detected Python command in PATH.
@@ -65,7 +70,7 @@ exit /b 1
 
 :RUN_CHECKER
 echo Starting De-Insure Interactive Setup Checker...
-%PY_CMD% setup_checker.py
+"%PY_CMD%" setup_checker.py
 
 if %errorlevel% neq 0 (
     echo.
