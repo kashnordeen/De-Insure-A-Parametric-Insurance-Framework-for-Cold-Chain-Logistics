@@ -1,64 +1,73 @@
 # De-Insure
 
-De-Insure is a cold-chain telemetry and parametric insurance prototype. An ESP32 sends signed measurements through AWS IoT Core or an explicitly selected USB connection. The Python service validates each record, stores accepted records in SQLite, estimates spoilage risk with a PyTorch model, and exposes telemetry to a React dashboard. Local Hardhat settlement requires a validated device record, a positive ML decision, and a positive thermal-policy decision on the same record.
+A cold-chain telemetry and parametric-insurance prototype. An ESP32 signs real measurements; the backend verifies identity, signature, timestamp and nonce, stores accepted evidence atomically in SQLite, evaluates model and thermal rules, and submits three same-evidence oracle votes to a local escrow contract. The dashboard shows live observations, policy state, wallet transactions and mined receipts.
 
-## Start the dashboard locally
+## Run the live local demo
 
-Requirements: Node.js 22/24 with npm and Python 3.13 with the project packages. AWS mode requires the existing IoT certificates and an accessible AWS account; USB mode requires the connected, provisioned device and hardware tooling.
+On this machine, dependencies and device provisioning already exist. From the repository root:
 
 ```powershell
-cd dashboard
-npm install
-cd ..
+.\start_deinsure.bat --demo-chain --serial-port COM4
+```
+
+Use the actual enumerated USB port and close other serial monitors. This starts a loopback-only Hardhat node, deploys a fresh **Created** policy, starts the telemetry API and dashboard, and opens `http://127.0.0.1:5173/`. The demo uses an isolated local database unless `DEINSURE_DB_PATH` is explicitly supplied. Press Ctrl+C to stop owned services and restore the earlier deployment manifest. An existing node on port 8545 is refused rather than restarted. Changes made to the manifest outside the launcher are preserved.
+
+The firmware can initialize its unset clock from the trusted USB host. USB operation therefore does not require AWS or Wi-Fi time synchronization. The bounded clock command cannot change an already valid device clock; normal signature, timestamp and replay checks remain enabled. The standalone USB preflight remains read-only and does not initialize the clock.
+
+Use `--no-browser` for a terminal-only launch. Omit `--demo-chain` to use an already running local node and its current manifest. Omit `--serial-port` to use explicitly configured AWS IoT delivery.
+
+## Wallet flow
+
+Open the dashboard in a browser with an EIP-1193 wallet extension. The in-app browser may not have a wallet extension. Use a separate local-demo wallet with the public Hardhat test accounts; **never use these accounts or private keys with real funds**. The private local Hardhat log identifies its test accounts. The current on-chain insurer and client appear in the wallet view; connecting another account does not change policy ownership.
+
+1. Connect the configured insurer on **Hardhat Localhost, chain 31337**. Review and fund exactly **0.1 test ETH** coverage.
+2. Switch to the configured client and review/pay exactly **0.01 test ETH** premium. The policy enters Transit.
+3. Actual signed evidence must be captured after activation. If the device check, model decision and thermal policy all approve the same evidence, three oracle votes settle coverage to the configured client. Ordinary room temperature exceeds this prototype's cold-chain trigger; do not describe this as a real cargo-spoilage experiment.
+4. Safe completion is a separate healthy-policy path that returns escrow to the insurer. It is blocked after the first positive on-chain claim vote; the UI also blocks while a backend claim is queued. There is an unavoidable off-chain race before the first vote is mined, so queued status alone is not an on-chain lock.
+
+Every wallet write rechecks the signing account, local chain, creation receipt/block identity, bytecode hash, configured participants, current state and exact wei amount. Signing keys remain in the browser wallet. Transaction intent and hashes are saved in session storage until a terminal receipt is reconciled, including across navigation/reload. Repriced transactions must match the reviewed action; cancellations are not shown as successful payments. Unknown outcomes block automatic resubmission.
+
+The UI is an operator workspace, not a login or multi-user authorization system. Contract roles enforce transaction permissions. No public-network automatic settlement is enabled.
+
+## Fresh checkout setup
+
+Requirements: Node.js 22/24, npm 12.2.0, Python 3.13, and the provisioned ESP32 for physical tests.
+
+```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r ml\requirements.txt
-.\.venv\Scripts\python.exe run_all.py
-```
-
-On Windows, `start_deinsure.bat` runs the same launcher using the local virtual environment. It checks dependencies, waits for both services to answer, and opens `http://127.0.0.1:5173/`. The local API serves `/health`, `/telemetry`, `/decision`, and `/contract` on port 5001. It remains available when AWS IoT is offline, reconnects automatically, and clears stale risk scores. The role selector is a local demo view, not authentication.
-
-To use live USB telemetry without an AWS connection:
-
-```powershell
-.\.venv\Scripts\python.exe -m pip install -r firmware\requirements.txt
-.\.venv\Scripts\python.exe run_all.py --serial-port COM4
-```
-
-Select the detected port for your board and close other serial monitors. USB mode does not connect the backend to AWS; it uses the same signature, timestamp, device-identity, replay, storage, inference, and local settlement gates. The dashboard labels its source as USB. It retries a disconnected port and clears live readings while unavailable. The installed firmware still needs its saved Wi-Fi network to obtain valid network time after boot and may continue its own bounded AWS connection attempts. AWS remains the default backend mode.
-
-The Python service reads process environment variables: `DEINSURE_API_PORT` (default `5001`), `DEINSURE_DEVICE_ID` (default `ESP32_DeInsure_001`), `AWS_IOT_ENDPOINT`, and `EVM_RPC_URL` (default `http://127.0.0.1:8545`). The launcher passes the API address to Vite automatically; when running Vite separately, set `VITE_API_BASE_URL` if the API port differs. The root `.env` is used by Hardhat; it is optional for the local Python launcher.
-
-For a local contract demo, start a Hardhat node in a separate terminal, deploy on the **localhost** network, and fund and activate the policy before submitting signed telemetry:
-
-```powershell
+.\.venv\Scripts\python.exe -m pip install -r ml\requirements.txt -r firmware\requirements.txt
 cd contracts
-npm ci
-npx hardhat node --hostname 127.0.0.1
-# In another terminal in contracts/:
-npx hardhat run scripts/deploy.js --network localhost
-npx hardhat run scripts/activate_local.js --network localhost
+npm ci --ignore-scripts
+cd ..\dashboard
+npm ci --ignore-scripts
+npm run build
+cd ..
 ```
 
-The local node's accounts are public test accounts. Never use them with real funds. Deployment manifests and telemetry databases are local runtime files ignored by Git; after restarting Hardhat, deploy again. Automatic submission is restricted to local Hardhat. A claim starts only when the policy is active and the signed capture timestamp is at or after activation. Missing/inactive policies do not queue evidence for later retroactive coverage.
+Both JavaScript projects commit lockfiles and `.npmrc` with dependency lifecycle scripts disabled. Explicit test/build commands still run. Runtime databases, deployment manifests, certificates, private keys, build outputs and recovery backups are excluded from Git.
 
-For an active policy, approved evidence is journaled before submitting votes. An interrupted claim stays `SETTLEMENT_PENDING` and retries the original record, including after a backend restart. The journal is bound to the deployment manifest; a replacement deployment does not inherit earlier evidence or in-memory temperature history. Three positive votes must attest the same record. Healthy observations do not consume later claim votes, and safe completion is blocked while a claim is being attested.
+Firmware in `device/` and `firmware/` uses each folder's ignored `src/secrets.h`; templates document the names. A device needs a valid secp256k1 private key matching `ml/certs/device_public.pem`. Both variants share `shared/usb_clock.h`. Build from the complete repository with `python -m platformio run -d device` or `-d firmware`. Do not upload unknown archive binaries or model/pickle files.
 
-`deploy_testnet.js` uses the same deployment format as `deploy.js` and does not fund escrow. Public-network deployment requires an explicitly supplied client and three oracle addresses (see `.env.example`); automatic public-network oracle settlement remains a later stage.
+## AWS account migration and secrets
 
-## Device setup
+The old account is blocked and is no longer a backend endpoint fallback. Set `AWS_IOT_ENDPOINT`, `DEINSURE_CERT_DIR`, `AWS_IOT_CLIENT_ID` and `AWS_IOT_TOPIC` in the backend process environment. Missing/invalid TLS configuration keeps the local API available and reports configuration required. No AWS IAM key belongs in browser code or a `VITE_` variable.
 
-The firmware in `device/` and `firmware/` reads each folder's ignored `src/secrets.h`. Local headers were created during this repair; `src/secrets.example.h` shows the required names for a fresh checkout. The backend verifies signatures against `ml/certs/device_public.pem`. Provision each physical device with a valid secp256k1 private key and matching public key. The previous signing key in the source was malformed. Credentials previously committed to Git history must be rotated before using this outside a local prototype.
+Use distinct publisher/subscriber certificates and exact-scope policies. The account-specific policy generator only writes local plans; it does not create cloud resources or credentials. See [the migration procedure](docs/aws-account-migration.md). New-account console sign-in, provisioning, and actual MQTT acceptance still require verification. The reflashed device's AWS credentials must be replaced separately when the new account is provisioned.
 
-Telemetry is signed over the exact `signed_payload` JSON string. Packets without a verifiable signature, recent Unix timestamp, matching configured device identity, numeric sequence/nonce, and valid sensor values are rejected before storage or inference. Validation has no side effects; ingestion atomically stores each record and its replay marker. Replayed and older records cannot change live decisions. A sensor failure can be displayed, but it cannot authorize a claim. Missing battery readings are sent as `null` with `BATTERY_UNAVAILABLE`; charging detection remains a voltage-based estimate.
+Previously shared or committed private keys must be rotated before external use. Local firmware images and full-flash backups contain credentials and must remain private.
 
-Both firmware folders pin `espressif32@8.0.0`. After provisioning `secrets.h`, build each with `python -m platformio run -d device` and `python -m platformio run -d firmware`. The dashboard renders zero latitude/longitude as valid coordinates and adds a chart/log entry once per new packet.
+## API and failure behavior
 
-Install hardware tooling with `.\.venv\Scripts\python.exe -m pip install -r firmware\requirements.txt`. Run `.\.venv\Scripts\python.exe firmware\device_preflight.py` to check the local public key and enumerate USB ports without opening one. After connecting the ESP32, add `--monitor --seconds 20` to verify signed packets without flashing or submitting claims. See `docs/device-validation.md` for the physical validation sequence.
+The API listens only on `127.0.0.1:5001`; hosts and origins are allowlisted. It provides read-only `/health`, `/telemetry`, `/decision`, `/contract`, bounded `/history?limit=180`, and `/events`. It sends no-store/security headers and generic public errors. Missing sensors are `null`, never invented values. Offline readings/risk are cleared. Sensor failures cannot approve a claim. The dashboard serves local assets and applies CSP, frame, referrer and permission headers.
 
-## Verify
+Configuration: `DEINSURE_API_PORT`, `DEINSURE_DEVICE_ID`, `DEINSURE_DB_PATH`, and `EVM_RPC_URL`. The launcher propagates the API address to Vite. The root `.env` is read by Hardhat, not automatically by the Python service.
+
+Approved evidence is journaled before sending oracle transactions. Once queued, interrupted claims retry the original record, including after a backend restart. The journal is bound to the deployment, and the relayer requires the actual current deployment receipt on local chain 31337. Evidence before active transit cannot queue a retroactive claim. A failure before approved evidence is journaled is not covered by that retry guarantee.
+
+## Verification
 
 ```powershell
-.\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests
 cd contracts
 npm test
 cd ..\dashboard
@@ -66,14 +75,13 @@ npm test
 npm run build
 cd ..
 .\.venv\Scripts\python.exe -B tests\verify_local_evm.py
+.\.venv\Scripts\python.exe -B tests\verify_local_evm.py --wallet
+# Close the launcher/other monitors before physical verification:
+.\.venv\Scripts\python.exe -B tests\verify_local_evm.py --serial-port COM4
 ```
 
-The EVM verification owns a temporary localhost node, refuses an occupied port 8545, isolates its database and generated keys, and restores the existing local deployment manifest. It checks healthy readings, invalid signatures, interrupted vote recovery, one exact payout, and replay rejection. It never uses real funds or AWS.
+The verifiers own a temporary localhost node, refuse an occupied port, isolate storage and restore the previous manifest. The default verifier checks generated signed evidence, healthy/no payout, invalid signatures, interrupted original-evidence recovery, exact payout once and replay rejection. `--wallet` executes the actual frontend wallet module through a real EIP-1193 RPC adapter, including cancellation/repricing and negative gates; browser-extension approval remains a separate manual rehearsal. Physical mode captures actual signed device packets and passes only if actual readings satisfy the model and policy.
 
-With the provisioned board connected, `tests\verify_local_evm.py --serial-port COM4` instead captures 40 seconds of actual device packets against a fresh active local policy. Close the launcher and other serial monitors first. This mode passes only if actual observations satisfy both the model and thermal policy; healthy readings must not settle a claim. It isolates storage, restores the manifest, and stops its owned test node. See `docs/hardware-check-2026-11-18.md` for the completed physical run.
+The saved model/scaler were trained on generated data. Synthetic scores do not establish field accuracy, remaining shelf life, calibration or real cargo spoilage. Battery wiring/calibration and GPS reception require physical confirmation. The detached OLED must be soldered and checked on the actual board.
 
-The saved ML model and scaler were trained on generated data. Preprocessing is fitted within each validation fold, then the matched deployment pair is retrained on the complete synthetic dataset. Retrain with `.\.venv\Scripts\python.exe ml\train.py`. Cross-validation scores describe that synthetic dataset only; physical-device performance, real cargo spoilage prediction, battery life, and latency targets require separate measurements. The dashboard does not estimate remaining shelf life.
-
-See `docs/stabilization-2026-11-18.md` for the repair verification and remaining development-tool advisories.
-
-Both JavaScript projects pin npm 12.2.0 and block dependency lifecycle scripts with `.npmrc`. Use `npm ci --ignore-scripts` for reproducible installs. Explicit commands such as `npm test` and `npm run build` remain available.
+See [ZIP review and current verification](docs/teammate-zip-review-2026-11-28.md), [Monday demo runbook](docs/live-demo-runbook.md), [physical validation](docs/device-validation.md), and the earlier [stabilization record](docs/stabilization-2026-11-18.md).

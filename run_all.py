@@ -37,6 +37,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--serial-port", help="Use signed USB telemetry instead of AWS IoT")
+    parser.add_argument("--demo-chain", action="store_true", help="Own a fresh local test chain and wallet-ready policy; restores the previous manifest on exit")
     args = parser.parse_args()
     python = str(PYTHON if PYTHON.is_file() else sys.executable)
     node = shutil.which("node")
@@ -53,11 +54,19 @@ def main():
         if check.returncode:
             raise RuntimeError("USB telemetry requires firmware/requirements.txt in the project environment")
     processes = []
+    chain = None
     try:
+        if args.demo_chain:
+            from local_demo import LocalDemoChain
+            chain = LocalDemoChain(ROOT)
+            chain.start()
         api_command = [python, "-B", str(ROOT / "ml" / "oracle_aws.py")]
         if args.serial_port:
             api_command += ["--serial-port", args.serial_port]
-        api = subprocess.Popen(api_command, cwd=ROOT)
+        api_environment = {**os.environ, **({"EVM_RPC_URL": "http://127.0.0.1:8545"} if args.demo_chain else {})}
+        if chain and 'DEINSURE_DB_PATH' not in os.environ:
+            api_environment['DEINSURE_DB_PATH'] = str(chain.folder / 'telemetry.db')
+        api = subprocess.Popen(api_command, cwd=ROOT, env=api_environment)
         processes.append(api)
         wait_for(API_URL, api)
         print(f"Telemetry API ready: {API_URL}", flush=True)
@@ -83,12 +92,14 @@ def main():
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait(timeout=5)
+        if chain:
+            chain.close()
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (RuntimeError, KeyboardInterrupt) as error:
+    except (RuntimeError, OSError, subprocess.SubprocessError, KeyboardInterrupt) as error:
         if str(error):
             print(f"Startup stopped: {error}", file=sys.stderr)
         sys.exit(1 if not isinstance(error, KeyboardInterrupt) else 0)

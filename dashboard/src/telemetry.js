@@ -9,6 +9,8 @@ export function normalizeTelemetry(data, now = Date.now() / 1000) {
   const lng = online ? number(data.lng, -180, 180) : null
   return {
     online, updated,
+    device_id: typeof data?.device_id === 'string' ? data.device_id.slice(0, 128) : null,
+    seq: Number.isSafeInteger(data?.seq) ? data.seq : null,
     source: ['serial', 'aws_iot'].includes(data?.source) ? data.source : null,
     packetKey: online ? `${data.device_id}:${data.seq}:${data.nonce}:${updated}` : null,
     temp: online ? number(data.temp, -50, 80) : null,

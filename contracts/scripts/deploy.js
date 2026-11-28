@@ -33,6 +33,7 @@ async function main() {
   );
 
   await deInsure.waitForDeployment();
+  const receipt = await deInsure.deploymentTransaction().wait();
   const contractAddress = await deInsure.getAddress();
 
   console.log("DeInsure contract deployed to:", contractAddress);
@@ -51,9 +52,22 @@ async function main() {
     coverage: coverage.toString(),
     deployedAt: new Date().toISOString()
   };
+  deploymentData.chainId = Number((await hre.ethers.provider.getNetwork()).chainId);
+  deploymentData.transactionHash = receipt.hash;
+  deploymentData.blockHash = receipt.blockHash;
+  deploymentData.blockNumber = receipt.blockNumber;
 
-  const outputPath = path.join(__dirname, hre.network.name === "localhost"
+  let outputPath = path.join(__dirname, hre.network.name === "localhost"
     ? "../deployed_contract.local.json" : "../deployed_contract.json");
+  if (process.env.DEINSURE_LOCAL_MANIFEST_OUTPUT) {
+    if (hre.network.name !== 'localhost') throw new Error('Staged manifests require the local network');
+    const stagingRoot = fs.realpathSync(path.join(__dirname, '../../.local-appdata'));
+    const requested = path.resolve(process.env.DEINSURE_LOCAL_MANIFEST_OUTPUT);
+    const parent = fs.realpathSync(path.dirname(requested));
+    const relative = path.relative(stagingRoot, parent);
+    if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('Manifest staging must stay below the private project folder');
+    outputPath = path.join(parent, path.basename(requested));
+  }
   fs.writeFileSync(outputPath, JSON.stringify(deploymentData, null, 2));
   console.log("Deployment details saved to:", outputPath);
 }

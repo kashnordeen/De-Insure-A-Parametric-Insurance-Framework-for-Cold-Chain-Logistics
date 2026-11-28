@@ -51,6 +51,7 @@ class SerialIngestionTests(DatabaseTestCase):
     def test_disconnect_clears_live_readings_and_risk_before_retry(self):
         stream = MagicMock()
         stream.__enter__.return_value = stream
+        stream.write.side_effect = len
         stream.read.side_effect = [(json.dumps(sign_packet(temp=5)) + "\n").encode(), OSError("disconnected")]
         with patch.object(device_preflight, "open_monitor", return_value=stream), \
              patch.object(oracle_aws.time, "sleep", side_effect=KeyboardInterrupt), \

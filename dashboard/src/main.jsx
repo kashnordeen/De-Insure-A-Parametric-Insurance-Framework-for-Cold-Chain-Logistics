@@ -1,7 +1,6 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App.jsx'
-import 'leaflet/dist/leaflet.css'
 import './index.css'
 
 class ErrorBoundary extends React.Component {
@@ -45,7 +44,7 @@ class ErrorBoundary extends React.Component {
             <p style={{ color: '#94a3b8', fontSize: '0.9rem', marginBottom: '1rem' }}>
               Dashboard encountered a runtime state issue:
             </p>
-            {this.state.error && (
+            {import.meta.env.DEV && this.state.error && (
               <pre style={{
                 background: '#060911',
                 padding: '0.85rem',

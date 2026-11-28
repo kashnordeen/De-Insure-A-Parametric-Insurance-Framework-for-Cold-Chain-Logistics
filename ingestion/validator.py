@@ -35,7 +35,7 @@ def validate_telemetry_packet(raw_payload, public_key_pem=None):
         if not isinstance(key, ec.EllipticCurvePublicKey) or not isinstance(key.curve, ec.SECP256K1):
             return False, "INVALID_DEVICE_KEY", {}
         key.verify(signature, signed_payload.encode("utf-8"), ec.ECDSA(hashes.SHA256()))
-    except (ValueError, TypeError, OSError, InvalidSignature):
+    except (ValueError, TypeError, OSError, InvalidSignature, RecursionError):
         return False, "INVALID_SIGNATURE_OR_PAYLOAD", {}
 
     try:

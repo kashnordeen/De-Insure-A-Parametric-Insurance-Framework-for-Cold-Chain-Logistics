@@ -10,13 +10,14 @@ import time
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit, parse_qs
 
 import paho.mqtt.client as mqtt
 from web3 import Web3
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from ingestion.db import accept_telemetry_record, queue_claim, get_pending_claim, clear_pending_claim  # noqa: E402
+from ingestion.db import accept_telemetry_record, queue_claim, get_pending_claim, clear_pending_claim, get_latest_telemetry  # noqa: E402
 from ingestion.validator import validate_telemetry_packet  # noqa: E402
 from ml.inference import predict_spoilage_risk  # noqa: E402
 
@@ -28,6 +29,7 @@ EXPECTED_DEVICE_ID = os.getenv("DEINSURE_DEVICE_ID", "ESP32_DeInsure_001")
 SETTLEMENT_LOCK = threading.Lock()
 HISTORY_DEPLOYMENT = None
 SOURCE_NAME = "aws_iot"
+transport_status = "STARTING"
 latest_telemetry = {"online": False, "updated": 0, "temp": None, "hum": None,
                     "battery": None, "lat": None, "lng": None}
 latest_decision = {"status": "NO_VALIDATED_TELEMETRY", "node_evaluations": []}
@@ -95,9 +97,9 @@ def evaluate_packet(packet):
         try:
             deployment, details = deployment_snapshot()
             # Only evidence observed during an active policy can start a claim.
-            contract_status = get_contract_status(details)
+            contract_status = get_contract_status(details, deployment)
             state = contract_status.get("state")
-            if state == "Transit" and data["timestamp"] >= contract_status.get("transit_started_at", 0):
+            if state == "Transit" and contract_status.get("deployment_verified", True) and data["timestamp"] >= contract_status.get("transit_started_at", 0):
                 queue_claim(deployment, packet)
                 retry_pending_claim()
             elif state == "Settled":
@@ -131,7 +133,7 @@ def retry_pending_claim():
             packet = get_pending_claim(deployment)
             if packet is None:
                 return
-            state = get_contract_status(details).get("state")
+            state = get_contract_status(details, deployment).get("state")
             if state == "Completed":
                 clear_pending_claim(deployment)
                 latest_decision = {**latest_decision, "status": "JOURNEY_COMPLETED"}
@@ -180,6 +182,8 @@ def submit_votes(packet, details=None):
     if not web3.eth.get_code(address):
         raise RuntimeError("Deployed contract address has no code on this node")
     contract = web3.eth.contract(address=address, abi=details["abi"])
+    if not deployment_verified(web3, details):
+        raise RuntimeError("Redeploy the policy on the current local chain before settlement")
     if contract.functions.currentState().call() != 2:
         raise RuntimeError("Insurance policy is not in active transit")
     captured_at = json.loads(packet["signed_payload"])["ts"]
@@ -204,19 +208,29 @@ def submit_votes(packet, details=None):
     return hashes
 
 
-def get_contract_status(details=None):
+def deployment_verified(web3, details):
+    if not details.get("transactionHash") or not details.get("blockHash"):
+        return False
+    receipt = web3.eth.get_transaction_receipt(details["transactionHash"])
+    return (receipt.status == 1 and receipt.contractAddress.lower() == details["address"].lower()
+            and web3.to_hex(receipt.blockHash).lower() == details["blockHash"].lower()
+            and details.get("chainId") == web3.eth.chain_id == 31337)
+
+
+def get_contract_status(details=None, deployment=None):
     if RPC_URL not in {"http://127.0.0.1:8545", "http://localhost:8545"}:
         return {"connected": False, "state": "Unknown"}
     if details is None:
         if not DEPLOYMENT.is_file():
             return {"connected": False, "state": "Unknown"}
-        _, details = deployment_snapshot()
+        deployment, details = deployment_snapshot()
     if details.get("network") != "localhost":
         return {"connected": False, "state": "Unknown"}
     web3 = Web3(Web3.HTTPProvider(RPC_URL, request_kwargs={"timeout": 2}))
     if not web3.is_connected() or web3.eth.chain_id != 31337 or not web3.eth.get_code(details["address"]):
         return {"connected": False, "state": "Unknown"}
     contract = web3.eth.contract(address=details["address"], abi=details["abi"])
+    verified = deployment_verified(web3, details)
     state = int(contract.functions.currentState().call())
     return {
         "connected": True, "address": details["address"],
@@ -225,42 +239,121 @@ def get_contract_status(details=None):
         "premium_eth": str(web3.from_wei(contract.functions.premium().call(), "ether")),
         "oracles": [contract.functions.oracleNodes(index).call() for index in range(3)],
         "transit_started_at": contract.functions.transitStartedAt().call(),
+        "chain_id": web3.eth.chain_id, "deployment_verified": verified,
+        "deployment_tx": details.get("transactionHash"), "deployment_block_hash": details.get("blockHash"),
+        "deployment_id": hashlib.sha256(json.dumps(details, sort_keys=True).encode()).hexdigest(),
+        "insurer": contract.functions.insurer().call(), "client": contract.functions.client().call(),
+        "coverage_wei": str(contract.functions.coverageAmount().call()),
+        "premium_wei": str(contract.functions.premium().call()),
+        "escrow_eth": str(web3.from_wei(web3.eth.get_balance(details["address"]), "ether")),
+        "journey_id": contract.functions.currentJourneyId().call(),
+        "vote_count": contract.functions.voteCount(contract.functions.currentJourneyId().call()).call(),
+        "code_hash": web3.to_hex(Web3.keccak(web3.eth.get_code(details["address"]))),
+        "claim_pending": deployment is not None and get_pending_claim(deployment) is not None,
     }
 
 
+def contract_events():
+    _, details = deployment_snapshot()
+    web3 = Web3(Web3.HTTPProvider(RPC_URL, request_kwargs={"timeout": 2}))
+    if RPC_URL not in {"http://127.0.0.1:8545", "http://localhost:8545"} or not deployment_verified(web3, details):
+        return {"events": [], "available": False}
+    contract = web3.eth.contract(address=details["address"], abi=details["abi"])
+    latest = web3.eth.block_number
+    result = []
+    for name in ("StateChanged", "OracleVoteSubmitted", "ClaimSettled", "SafeCompletion"):
+        for event in getattr(contract.events, name)().get_logs(from_block=max(details["blockNumber"], latest - 2000), to_block=latest):
+            result.append({"event": name, "tx_hash": web3.to_hex(event.transactionHash),
+                           "block": event.blockNumber, "index": event.logIndex,
+                           "args": {key: str(value) if type(value) is int else value for key, value in event.args.items()}})
+    return {"events": sorted(result, key=lambda item: (item["block"], item["index"]), reverse=True)[:60], "available": True}
+
+
+def public_error(value):
+    code = str(value or "").split(":", 1)[0]
+    allowed = {"STORAGE_UNAVAILABLE", "INFERENCE_UNAVAILABLE", "SERIAL_UNAVAILABLE",
+               "INVALID_SIGNATURE_OR_PAYLOAD", "STALE_TIMESTAMP", "UNEXPECTED_DEVICE",
+               "REPLAY_ATTACK_DUPLICATE_NONCE", "OUT_OF_ORDER_TELEMETRY", "INVALID_SCHEMA_OR_SENSOR_BOUNDS"}
+    return code if code in allowed else "SERVICE_UNAVAILABLE" if value else None
+
+
 class TelemetryHandler(BaseHTTPRequestHandler):
+    server_version = "DeInsure"
+    sys_version = ""
+
+    def log_message(self, format, *args):
+        pass  # Poll URLs and arbitrary request text do not belong in operational logs.
+
+    def respond(self, body, status=200):
+        encoded = json.dumps(body, allow_nan=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+        origin = self.headers.get("Origin")
+        if origin in {"http://localhost:5173", "http://127.0.0.1:5173"}:
+            self.send_header("Access-Control-Allow-Origin", origin)
+        self.send_header("Vary", "Origin")
+        self.send_header("Content-Length", str(len(encoded)))
+        self.end_headers()
+        try:
+            self.wfile.write(encoded)
+        except ConnectionError:
+            pass
+
     def do_GET(self):
-        if self.path == "/health":
-            body = {"service": "ready", "last_error": last_error, "telemetry_source": SOURCE_NAME}
-        elif self.path == "/telemetry":
+        try:
+            authority = urlsplit("http://" + self.headers.get("Host", ""))
+            host = authority.hostname if authority.username is None and authority.password is None else None
+            authority.port  # Reject malformed or out-of-range ports.
+        except ValueError:
+            host = None
+        origin = self.headers.get("Origin")
+        if host not in {"127.0.0.1", "localhost", "::1"} or origin not in {None, "http://localhost:5173", "http://127.0.0.1:5173"}:
+            self.respond({"error": "LOCAL_ACCESS_REQUIRED"}, 403)
+            return
+        try:
+            route = urlsplit(self.path)
+        except ValueError:
+            self.respond({"error": "INVALID_ROUTE"}, 400)
+            return
+        if route.path == "/health":
+            body = {"service": "ready", "last_error": public_error(last_error), "telemetry_source": SOURCE_NAME,
+                    "transport_status": transport_status}
+        elif route.path == "/telemetry":
             online = latest_telemetry["updated"] > 0 and time.time() - latest_telemetry["updated"] < 120
             body = {**latest_telemetry, "online": online} if online else {
                 "online": False, "updated": 0, "temp": None, "hum": None,
                 "battery": None, "lat": None, "lng": None,
                 "source": SOURCE_NAME,
             }
-        elif self.path == "/decision":
-            body = decision_snapshot()
-        elif self.path == "/contract":
+            body.pop("signed_payload", None)
+        elif route.path == "/history":
             try:
-                body = get_contract_status()
+                limit = int(parse_qs(route.query).get("limit", ["180"])[0])
+                if not 1 <= limit <= 180:
+                    raise ValueError()
+                body = {"records": list(reversed(get_latest_telemetry(limit)))}
+            except (ValueError, TypeError):
+                self.respond({"error": "INVALID_LIMIT"}, 400)
+                return
             except Exception:
-                body = {"connected": False, "state": "Unknown"}
+                self.respond({"error": "STORAGE_UNAVAILABLE"}, 503)
+                return
+        elif route.path == "/decision":
+            body = decision_snapshot()
+            body.pop("settlement_error", None)
+        elif route.path in {"/contract", "/events"}:
+            try:
+                body = get_contract_status() if route.path == "/contract" else contract_events()
+            except Exception:
+                body = {"connected": False, "state": "Unknown"} if route.path == "/contract" else {"events": [], "available": False}
         else:
-            self.send_error(404)
+            self.respond({"error": "NOT_FOUND"}, 404)
             return
-        encoded = json.dumps(body).encode("utf-8")
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        origin = self.headers.get("Origin")
-        if origin in {"http://localhost:5173", "http://127.0.0.1:5173"}:
-            self.send_header("Access-Control-Allow-Origin", origin)
-        self.send_header("Content-Length", str(len(encoded)))
-        self.end_headers()
-        try:
-            self.wfile.write(encoded)
-        except ConnectionError:
-            pass  # A navigating client can cancel an in-flight polling request.
+        self.respond(body)
 
 
 def ingest_serial_lines(lines):
@@ -277,31 +370,29 @@ def ingest_serial_lines(lines):
 
 
 def run_serial_source(port):
-    global last_error, latest_telemetry
+    global last_error, latest_telemetry, transport_status
     from serial import SerialException
     from firmware.device_preflight import open_monitor, packet_lines
+    from firmware.usb_clock import clocked_serial_chunks
 
     while True:
         try:
             with open_monitor(port) as stream:
+                transport_status = "CONNECTED"
                 print(f"USB telemetry listener ready on {port}", flush=True)
 
-                def chunks():
-                    while True:
-                        chunk = stream.read(256)
-                        if chunk:
-                            yield chunk
-
-                ingest_serial_lines(packet_lines(chunks()))
+                ingest_serial_lines(packet_lines(clocked_serial_chunks(stream)))
         except (OSError, SerialException):
+            if transport_status != "DISCONNECTED":
+                print(f"USB port {port} unavailable; retrying", flush=True)
+            transport_status = "DISCONNECTED"
             last_error = "SERIAL_UNAVAILABLE"
             latest_telemetry = {**latest_telemetry, "updated": 0, "online": False}
-            print(f"USB port {port} unavailable; retrying", flush=True)
             time.sleep(2)
 
 
 def main(argv=None):
-    global SOURCE_NAME
+    global SOURCE_NAME, transport_status
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial-port", help="Read signed USB telemetry instead of connecting to AWS IoT")
     args = parser.parse_args(argv)
@@ -315,22 +406,29 @@ def main(argv=None):
         run_serial_source(args.serial_port)
         return
 
-    certs = [CERT_DIR / name for name in
+    certs = [Path(os.getenv("DEINSURE_CERT_DIR", str(CERT_DIR))) / name for name in
              ("AmazonRootCA1.pem", "certificate.pem.crt", "private.pem.key")]
-    if not all(path.is_file() for path in certs):
-        print("AWS IoT certificates missing; API is running without MQTT", flush=True)
+    endpoint = os.getenv("AWS_IOT_ENDPOINT", "").strip()
+    if not endpoint or not all(path.is_file() for path in certs):
+        transport_status = "CONFIGURATION_REQUIRED"
+        print("AWS IoT endpoint/certificates missing; API is running without MQTT", flush=True)
         threading.Event().wait()
         return
-    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="DeInsure_Oracle_Listener")
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=os.getenv("AWS_IOT_CLIENT_ID", "DeInsure_Oracle_Listener"))
 
     def on_connect(client, userdata, flags, reason_code, properties):
+        global transport_status
         if reason_code == 0:
-            client.subscribe("deinsure/telemetry")
+            transport_status = "CONNECTED"
+            client.subscribe(os.getenv("AWS_IOT_TOPIC", "deinsure/telemetry"))
             print("AWS IoT MQTT connected", flush=True)
         else:
+            transport_status = "DISCONNECTED"
             print(f"AWS IoT MQTT connection failed: {reason_code}", flush=True)
 
     def on_message(client, userdata, message):
+        if len(message.payload) > 8192:
+            return
         try:
             accepted, reason = evaluate_packet(json.loads(message.payload))
             print(f"Telemetry {'accepted' if accepted else 'rejected'}: {reason}", flush=True)
@@ -338,9 +436,18 @@ def main(argv=None):
             print(f"Telemetry processing error: {exc}", flush=True)
 
     client.on_connect = on_connect
+    def on_disconnect(client, userdata, flags, reason_code, properties):
+        global transport_status
+        transport_status = "DISCONNECTED"
+    client.on_disconnect = on_disconnect
     client.on_message = on_message
-    client.tls_set(ca_certs=str(certs[0]), certfile=str(certs[1]), keyfile=str(certs[2]))
-    endpoint = os.getenv("AWS_IOT_ENDPOINT", "avlxhxuyvpb4m-ats.iot.eu-north-1.amazonaws.com")
+    try:
+        client.tls_set(ca_certs=str(certs[0]), certfile=str(certs[1]), keyfile=str(certs[2]))
+    except (OSError, ValueError):
+        transport_status = "CONFIGURATION_REQUIRED"
+        print("AWS TLS configuration is invalid; API remains available", flush=True)
+        threading.Event().wait()
+        return
     client.reconnect_delay_set(min_delay=1, max_delay=30)
     client.connect_async(endpoint, 8883, keepalive=60)
     client.loop_forever(retry_first_connection=True)

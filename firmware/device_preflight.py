@@ -100,7 +100,7 @@ def open_monitor(port, serial_factory=None):
     if serial_factory is None:
         from serial import Serial
         serial_factory = Serial
-    stream = serial_factory(port=None, baudrate=115200, timeout=1)
+    stream = serial_factory(port=None, baudrate=115200, timeout=1, write_timeout=1)
     # Set these before open; do not intentionally reset or enter the bootloader.
     stream.dtr = False
     stream.rts = False

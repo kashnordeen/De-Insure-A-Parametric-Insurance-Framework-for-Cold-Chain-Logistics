@@ -25,6 +25,7 @@ ingestion/*.db
 ingestion/*.db-*
 contracts/deployed_contract.local.json
 contracts/deployed_contract.json
+contracts/.deinsure-manifest-*.tmp
 graphify-out/
 env/
 venv/

@@ -59,7 +59,8 @@ def verify_physical_policy(web3, contract, details, folder, port):
     """Use actual device evidence; never synthesize a high-risk observation."""
     from ingestion import db
     from ml import oracle_aws
-    from firmware.device_preflight import open_monitor, packet_lines, serial_chunks
+    from firmware.device_preflight import open_monitor, packet_lines
+    from firmware.usb_clock import clocked_serial_chunks
 
     beneficiary = details["client"]
     before = web3.eth.get_balance(beneficiary)
@@ -69,7 +70,7 @@ def verify_physical_policy(web3, contract, details, folder, port):
         oracle_aws.temp_history.clear()
         oracle_aws.HISTORY_DEPLOYMENT = None
         with open_monitor(port) as stream:
-            oracle_aws.ingest_serial_lines(packet_lines(serial_chunks(stream, 40)))
+            oracle_aws.ingest_serial_lines(packet_lines(clocked_serial_chunks(stream, 40)))
         rows = db.get_latest_telemetry()
         check(bool(rows), "No valid physical-device packets arrived within 40 seconds")
         check(oracle_aws.latest_telemetry.get("source") == "serial", "Expected actual USB source")
@@ -85,7 +86,7 @@ def verify_physical_policy(web3, contract, details, folder, port):
                 "gps_available": rows[0]["lat"] is not None and rows[0]["lng"] is not None}
 
 
-def run(serial_port=None):
+def run(serial_port=None, wallet=False):
     require_free_port()
     node_executable = shutil.which("node")
     cli = CONTRACTS / "node_modules" / "hardhat" / "internal" / "cli" / "cli.js"
@@ -126,7 +127,7 @@ def run(serial_port=None):
                         check(node.poll() is None, "Owned node must remain running")
                         check(web3.eth.chain_id == 31337, "Expected a local Hardhat chain")
 
-                        for script in ("deploy.js", "activate_local.js"):
+                        for script in (("deploy.js",) if wallet else ("deploy.js", "activate_local.js")):
                             completed = subprocess.run(
                                 [node_executable, str(cli), "run", f"scripts/{script}", "--network", "localhost"],
                                 cwd=CONTRACTS, env=environment, stdout=logfile,
@@ -135,6 +136,15 @@ def run(serial_port=None):
                             check(completed.returncode == 0, f"Local {script} failed with exit {completed.returncode}")
                         details = json.loads(MANIFEST.read_text(encoding="utf-8"))
                         contract = web3.eth.contract(address=details["address"], abi=details["abi"])
+                        if wallet:
+                            completed = subprocess.run([node_executable, str(ROOT / "tests" / "verify_wallet_evm.mjs"), str(MANIFEST)],
+                                                       cwd=ROOT, env=environment, timeout=120, creationflags=flags,
+                                                       capture_output=True, text=True)
+                            print(completed.stdout, flush=True)
+                            if completed.returncode:
+                                print(completed.stderr, file=sys.stderr, flush=True)
+                            check(completed.returncode == 0, "Browser-wallet transaction integration failed")
+                            return {"wallet_integration": "PASS", "owned_node_cleanup": True}
                         check(contract.functions.currentState().call() == 2, "Policy must start active")
                         if serial_port:
                             return verify_physical_policy(web3, contract, details, folder, serial_port)
@@ -240,9 +250,12 @@ def run(serial_port=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial-port", help="Use 40 seconds of actual ESP32 evidence instead of generated recovery fixtures")
+    parser.add_argument("--wallet", action="store_true", help="Verify browser-wallet transaction code against an owned local test chain")
     args = parser.parse_args()
     try:
-        print(json.dumps(run(args.serial_port), indent=2))
+        if args.serial_port and args.wallet:
+            parser.error("Choose either physical telemetry or wallet verification")
+        print(json.dumps(run(args.serial_port, args.wallet), indent=2))
     except (AssertionError, RuntimeError, OSError, subprocess.TimeoutExpired) as error:
         print(f"Local EVM verification failed: {error}", file=sys.stderr)
         raise SystemExit(1)

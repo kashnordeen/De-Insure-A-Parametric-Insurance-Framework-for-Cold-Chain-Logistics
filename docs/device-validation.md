@@ -4,7 +4,7 @@ Software readiness is verified separately from physical-device behavior. The USB
 
 ## Connection point
 
-Connect the assembled ESP32 using a **USB data cable** with its normal sensors connected. Close other serial monitors so they do not hold the port. The board needs its configured Wi-Fi and time synchronization before the current firmware emits signed packets. Leave the existing firmware in place for the first capture.
+Connect the assembled ESP32 using a **USB data cable** with its normal sensors connected. Close other serial monitors so they do not hold the port. The firmware needs a valid clock before emitting signed packets. The 28 November repair supports initialization from the trusted USB backend; Wi-Fi/NTP remains available for standalone operation. The read-only preflight does not set the clock. Leave existing firmware in place for the first diagnostic capture unless a reflash has been explicitly requested.
 
 ```powershell
 .\.venv\Scripts\python.exe firmware\device_preflight.py
@@ -28,10 +28,12 @@ When no signed packets arrive, `diagnostic_counts` identifies recognized watchdo
 
 ## Local USB operation without AWS
 
-Close the preflight monitor, then run `.\.venv\Scripts\python.exe run_all.py --serial-port COM4` (or `start_deinsure.bat --serial-port COM4`). Select the actual detected port. The backend skips its AWS connection, validates and stores signed device records, executes inference, and exposes them to the dashboard with a USB source label. It can settle an active **local** policy through the same gated path as AWS. Port disconnection clears live readings and retries automatically. Firmware network-time requirements still apply.
+Close the preflight monitor, then run `.\.venv\Scripts\python.exe run_all.py --demo-chain --serial-port COM4` (or `start_deinsure.bat --demo-chain --serial-port COM4`). Select the actual detected port. The backend skips its AWS connection, initializes an unset device clock from the trusted host through a bounded command, validates/stores signed records, executes inference, and exposes the USB source accurately. It can settle an active **local** policy through the same gated path as AWS. The clock handler cannot overwrite an already valid clock. Port disconnection clears live readings and retries automatically. Preflight remains read-only; USB bootstrap is an explicit backend/physical-verifier operation.
 
 For an isolated physical settlement check, close the launcher and run `.\.venv\Scripts\python.exe -B tests\verify_local_evm.py --serial-port COM4`. The verifier refuses an existing node on port 8545, creates and activates a temporary local policy, captures 40 seconds, and checks three votes, one exact payout, and a cleared journal. It stops its own node and restores the previous manifest. If actual readings do not satisfy the model and thermal rule, settlement must not occur and this particular demonstration reports failure; do not fabricate readings to force it.
 
 The 18 November connected-device run verified this USB-to-local-policy path; see `hardware-check-2026-11-18.md`. Battery wiring remains unidentified and GPS had no fix. Identify pin/module/resistor connections before changing battery measurement assumptions.
+
+The 28 November complete erase/reflash, trusted-host clock bootstrap, ignored rollback command, working temperature/humidity, absent OLED, and fresh physical local settlement are documented in `teammate-zip-review-2026-11-28.md`. The detached display still requires physical soldering; its absence does not stop telemetry.
 
 If the device's installed firmware or key does not match, identify the exact board/port and review the built image before a separate upload. This preflight never uploads automatically.

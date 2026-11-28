@@ -19,6 +19,7 @@
 #include <DHT.h>
 #include <TinyGPS++.h>
 #include <esp_task_wdt.h>
+#include "../../shared/usb_clock.h"
 
 #include "mbedtls/md.h"
 #include "mbedtls/ecdsa.h"
@@ -567,6 +568,7 @@ void setup() {
 
 void loop() {
     esp_task_wdt_reset();
+    serviceUsbClock();
 
     // 1. Constantly feed GPS Serial buffer (with bounded read loop)
     updatePhysicalGPS();

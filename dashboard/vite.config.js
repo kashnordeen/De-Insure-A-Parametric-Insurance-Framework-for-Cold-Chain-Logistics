@@ -1,7 +1,21 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
-// https://vitejs.dev/config/
-export default defineConfig({
-  plugins: [react()],
+export default defineConfig(({ command, isPreview }) => {
+  const development = command === 'serve' && !isPreview
+  const headers = {
+    'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+    'Content-Security-Policy': [
+      "default-src 'self'", `script-src 'self'${development ? " 'unsafe-inline'" : ''}`,
+      "style-src 'self' 'unsafe-inline'", "font-src 'self'", "img-src 'self' data:",
+      "connect-src 'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*",
+      "object-src 'none'", "base-uri 'self'", "frame-ancestors 'none'", "form-action 'none'",
+    ].join('; '),
+  }
+  return { plugins: [react()],
+    server: { host: '127.0.0.1', allowedHosts: ['localhost', '127.0.0.1'], headers },
+    preview: { host: '127.0.0.1', allowedHosts: ['localhost', '127.0.0.1'], headers },
+  }
 })

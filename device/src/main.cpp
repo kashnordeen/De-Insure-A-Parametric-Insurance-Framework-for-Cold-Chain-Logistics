@@ -19,6 +19,7 @@
 #include <DHT.h>
 #include <TinyGPS++.h>
 #include <esp_task_wdt.h>
+#include "../../shared/usb_clock.h"
 
 #include "mbedtls/md.h"
 #include "mbedtls/ecdsa.h"
@@ -749,6 +750,7 @@ void setup() {
 
 void loop() {
     esp_task_wdt_reset();
+    serviceUsbClock();
 
     // Voltage-based charging is an estimate, not proof the main switch is off.
     // Keep sensor-failure telemetry and MQTT alive while showing the charging view.
