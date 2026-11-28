@@ -28,7 +28,7 @@ export default function TelemetryChart({
   const focus = points[selected] || points.at(-1);
   const unit = metric === 'temp' ? '°C' : '%';
   return <section className="panel chart-panel" aria-labelledby="chart-title">
-    <div className="panel-heading"><div><span className="eyebrow">Sensor intelligence</span><h2 id="chart-title">The condition of your cargo.</h2></div>
+      <div className="panel-heading"><div><span className="eyebrow">Sensor trends</span><h2 id="chart-title">Cargo conditions</h2></div>
       <div className="segmented" aria-label="Chart metric">{[['temp', 'Temperature'], ['hum', 'Humidity']].map(([key, label]) => <button key={key} aria-pressed={metric === key} onClick={() => {
           setMetric(key);
           setSelected(null);

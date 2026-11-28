@@ -27,7 +27,13 @@ Open the dashboard in a browser with an EIP-1193 wallet extension. The in-app br
 
 Every wallet write rechecks the signing account, local chain, creation receipt/block identity, bytecode hash, configured participants, current state and exact wei amount. Signing keys remain in the browser wallet. Transaction intent and hashes are saved in session storage until a terminal receipt is reconciled, including across navigation/reload. Repriced transactions must match the reviewed action; cancellations are not shown as successful payments. Unknown outcomes block automatic resubmission.
 
-The UI is an operator workspace, not a login or multi-user authorization system. Contract roles enforce transaction permissions. No public-network automatic settlement is enabled.
+The local operator workspace includes a separate **Client portal**. Client sign-in verifies an expiring wallet message against the assigned client of the current verified policy; it does not accept browser-selected roles or collect passwords. Sessions use an HttpOnly, SameSite cookie, expire after 30 minutes, and become invalid if the policy deployment changes. The operator read API remains localhost-only; this is not a hosted multi-user service. Contract roles still enforce transaction permissions. No public-network automatic settlement is enabled.
+
+## Dashboard sections
+
+The top bar gives quick access to alerts, wallet and client login. The sidebar separates Overview, Live tracking, Sensor evidence, Alerts, Policy & wallet, Client portal and System readiness. Overview combines live measurements, sensor trends, a geographic cargo map, shipment details and oracle reasons. Sensor evidence retains the bounded signed history, filtering and CSV export.
+
+The cargo map represents the ESP32 as a truck only when a real current or last-known GPS fix exists. With no fix it shows an unlocated-device state, never a made-up route or ETA. Bundled Natural Earth boundaries work without an API key; optional OpenStreetMap street detail requires an explicit in-app choice before sharing the viewed area with the tile provider. Client sign-in requires the configured client wallet on chain 31337 and a running verified local policy. See [UI repair and verification](docs/dashboard-ui-repair.md).
 
 ## Fresh checkout setup
 

@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT))
 from ingestion.db import accept_telemetry_record, queue_claim, get_pending_claim, clear_pending_claim, get_latest_telemetry  # noqa: E402
 from ingestion.validator import validate_telemetry_packet  # noqa: E402
 from ml.inference import predict_spoilage_risk  # noqa: E402
+from ml.client_auth import ClientAuth  # noqa: E402
 
 API_PORT = int(os.getenv("DEINSURE_API_PORT", "5001"))
 RPC_URL = os.getenv("EVM_RPC_URL", "http://127.0.0.1:8545")
@@ -35,6 +36,8 @@ latest_telemetry = {"online": False, "updated": 0, "temp": None, "hum": None,
 latest_decision = {"status": "NO_VALIDATED_TELEMETRY", "node_evaluations": []}
 temp_history = deque(maxlen=180)  # 15 minutes at one sample every five seconds.
 last_error = None
+CLIENT_AUTH = ClientAuth()
+UI_ORIGINS = {"http://localhost:5173", "http://127.0.0.1:5173"}
 
 
 def evaluate_packet(packet):
@@ -284,11 +287,13 @@ class TelemetryHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass  # Poll URLs and arbitrary request text do not belong in operational logs.
 
-    def respond(self, body, status=200):
+    def respond(self, body, status=200, cookie=None):
         encoded = json.dumps(body, allow_nan=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Cache-Control", "no-store")
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
@@ -303,7 +308,7 @@ class TelemetryHandler(BaseHTTPRequestHandler):
         except ConnectionError:
             pass
 
-    def do_GET(self):
+    def local_request(self):
         try:
             authority = urlsplit("http://" + self.headers.get("Host", ""))
             host = authority.hostname if authority.username is None and authority.password is None else None
@@ -313,6 +318,60 @@ class TelemetryHandler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         if host not in {"127.0.0.1", "localhost", "::1"} or origin not in {None, "http://localhost:5173", "http://127.0.0.1:5173"}:
             self.respond({"error": "LOCAL_ACCESS_REQUIRED"}, 403)
+            return False
+        return True
+
+    def auth_request(self, method):
+        if not self.local_request():
+            return
+        origin = self.headers.get("Origin")
+        # A custom header lets same-origin GETs bind sessions without a referrer.
+        # Untrusted browser origins cannot pass a CORS preflight for this header.
+        if method == "GET" and origin is None:
+            origin = self.headers.get("X-DeInsure-Origin")
+        if origin not in UI_ORIGINS:
+            self.respond({"error": "TRUSTED_ORIGIN_REQUIRED"}, 403)
+            return
+        try:
+            route = urlsplit(self.path)
+            policy = get_contract_status()
+            if method == "GET" and route.path == "/auth/session":
+                session = CLIENT_AUTH.session(self.headers.get("Cookie"), origin, policy)
+                self.respond(session or {"authenticated": False}, 200)
+            elif method == "POST":
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 2048 or self.headers.get("Content-Type", "").split(";", 1)[0] != "application/json":
+                    raise ValueError("Invalid sign-in request.")
+                if hasattr(self.connection, 'settimeout'):
+                    self.connection.settimeout(4)
+                payload = json.loads(self.rfile.read(length))
+                if not isinstance(payload, dict):
+                    raise ValueError("Invalid sign-in request.")
+                if route.path == "/auth/challenge":
+                    self.respond(CLIENT_AUTH.challenge(payload.get("address"), origin, policy))
+                elif route.path == "/auth/login":
+                    token = CLIENT_AUTH.login(payload.get("nonce"), payload.get("signature"), origin, policy)
+                    self.respond({"authenticated": True}, cookie=f"deinsure_client={token}; HttpOnly; SameSite=Strict; Path=/api/auth; Max-Age=1800")
+                elif route.path == "/auth/logout":
+                    CLIENT_AUTH.logout(self.headers.get("Cookie"))
+                    self.respond({"authenticated": False}, cookie="deinsure_client=; HttpOnly; SameSite=Strict; Path=/api/auth; Max-Age=0")
+                else:
+                    self.respond({"error": "NOT_FOUND"}, 404)
+            else:
+                self.respond({"error": "NOT_FOUND"}, 404)
+        except (ValueError, TypeError, KeyError, RecursionError):
+            self.respond({"error": "SIGN_IN_REJECTED", "message": "Sign-in could not be verified. Use the assigned client wallet, check the local policy, or retry after a minute."}, 401)
+        except Exception:
+            self.respond({"error": "AUTH_UNAVAILABLE"}, 503)
+
+    def do_POST(self):
+        self.auth_request("POST")
+
+    def do_GET(self):
+        if self.path.startswith("/auth/"):
+            self.auth_request("GET")
+            return
+        if not self.local_request():
             return
         try:
             route = urlsplit(self.path)

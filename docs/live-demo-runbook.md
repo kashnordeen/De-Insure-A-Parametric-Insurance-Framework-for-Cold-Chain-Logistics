@@ -16,12 +16,14 @@ cd D:\Projects\De-Insure\De-Insure\De-Insure
 
 The launcher owns a fresh local node and a Created policy, preserves existing runtime files, and opens the dashboard. If 8545 is occupied, it refuses to stop another node. Use `--no-browser` to choose a browser manually. An explicitly supplied `DEINSURE_DB_PATH` overrides the isolated demo database.
 
-1. Open **Overview**. Confirm the device is live and real temperature/humidity appear. An unavailable battery/GPS is shown explicitly. The chart contains validated historical records only, and the packet table can filter/export evidence.
+1. Open **Overview**. Confirm the device is live and real temperature/humidity appear. Use **Live tracking** for the geographic cargo map and **Sensor evidence** for filtering/exporting signed history. The truck appears only at a current or last-known GPS fix; no fix is shown explicitly. Optional street detail asks before sending the viewed area to OpenStreetMap.
 2. Open **Policy & wallet**. Confirm chain 31337 and receipt-verified deployment. Connect the configured insurer, review the full contract/signer and fund 0.1 test ETH. Rejecting a wallet request must not be shown as a successful transaction.
 3. Switch to the configured client, review and pay the exact 0.01 test ETH premium. Wait for a mined receipt and Transit state.
 4. Show actual post-activation observations and the three specialized checks. This prototype's thermal trigger is above 15 °C; ordinary room temperature is therefore a breach demonstration. If actual model and policy checks both approve, show three on-chain votes and the exact 0.1 test ETH payout to the configured client. Do not alter or fabricate readings to force a result.
 5. Show **Transaction receipts** and the terminal policy state. Safe completion is a separate healthy-policy demonstration; it returns escrow to the insurer and cannot withdraw coverage after claim attestation begins.
 6. Open **System readiness**. Distinguish automatic connection checks from the manual OLED checkbox. That checkbox is your confirmation, not an electrical test.
+
+For the restored **Client portal**, connect the displayed policy client on chain 31337 and approve the sign-in message. This verifies a server-issued, one-use challenge; it sends no payment. The session expires after 30 minutes or becomes invalid when the deployment changes. The client summary links back to tracking and policy management. This localhost client session is separate from production multi-user authentication.
 
 The receipt watcher is pinned to the local chain. A cancelled or changed replacement is not labelled a successful payment; an identical repriced transaction can be confirmed. Unknown outcomes retain their intent/hash, survive navigation/reload, and block repeated submission until checked. Never resend merely because a spinner or wallet popup disappeared.
 

@@ -3,7 +3,7 @@ import { fetchApi } from '../polling.js';
 import { policyActionGate, sendPolicyTransaction, walletError, reconcileLocalTransaction } from '../walletTransactions.js';
 import ContractFlow from '../ContractFlow.jsx';
 import { loadUnresolved, saveUnresolved, clearUnresolved } from '../pendingTransactions.js';
-export const shortAddress = address => address ? `${address.slice(0, 7)}â€¦${address.slice(-5)}` : 'Not connected';
+export const shortAddress = address => address ? `${address.slice(0, 7)}…${address.slice(-5)}` : 'Not connected';
 const actions = [['fundEscrow', 'Fund coverage', 'Insurer'], ['payPremium', 'Pay premium', 'Client'], ['completeJourneySafe', 'Complete safely', 'Insurer or client']];
 export default function WalletPanel({
   policy,
@@ -124,11 +124,11 @@ export default function WalletPanel({
   };
   return <div className="wallet-layout"><section className="panel policy-panel"><div className="panel-heading"><div><span className="eyebrow">On-chain protection</span><h2>Your policy. Every step, visible.</h2></div>
     <span className={`status ${policy.connected ? 'positive' : 'neutral'}`}>{policy.loading ? 'Checking chain…' : policy.connected ? policy.state : 'Chain offline'}</span></div>
-    <div className="policy-amount"><span>Coverage escrow</span><strong>{policy.connected ? `${policy.coverage_eth} ETH` : 'â€”'}</strong><small>Local test funds Â· Premium {policy.connected ? `${policy.premium_eth} ETH` : 'unavailable'}</small></div>
+    <div className="policy-amount"><span>Coverage escrow</span><strong>{policy.connected ? `${policy.coverage_eth} ETH` : '—'}</strong><small>Local test funds · Premium {policy.connected ? `${policy.premium_eth} ETH` : 'unavailable'}</small></div>
     <ContractFlow state={policy.connected ? policy.state : 'Unknown'} />
-    <dl className="policy-details"><div><dt>Contract</dt><dd className="mono" title={policy.address}>{shortAddress(policy.address)}</dd></div><div><dt>Escrow balance</dt><dd>{policy.connected ? `${policy.escrow_eth} ETH` : 'â€”'}</dd></div>
+    <dl className="policy-details"><div><dt>Contract</dt><dd className="mono" title={policy.address}>{shortAddress(policy.address)}</dd></div><div><dt>Escrow balance</dt><dd>{policy.connected ? `${policy.escrow_eth} ETH` : '—'}</dd></div>
       <div><dt>Insurer</dt><dd className="mono" title={policy.insurer}>{shortAddress(policy.insurer)}</dd></div><div><dt>Client</dt><dd className="mono" title={policy.client}>{shortAddress(policy.client)}</dd></div>
-      <div><dt>Oracle approvals</dt><dd>{policy.connected ? `${policy.vote_count ?? 0} / 3` : 'â€”'}</dd></div><div><dt>Deployment</dt><dd>{policy.deployment_verified ? 'Receipt verified' : 'Requires local deployment'}</dd></div></dl>
+      <div><dt>Oracle approvals</dt><dd>{policy.connected ? `${policy.vote_count ?? 0} / 3` : '—'}</dd></div><div><dt>Deployment</dt><dd>{policy.deployment_verified ? 'Receipt verified' : 'Requires local deployment'}</dd></div></dl>
     {!policy.connected && !policy.loading && <p className="notice">Start the local chain and deploy a policy to enable transactions.</p>}
     <div className="policy-actions">{actions.map(([action, label, role]) => {
           const blocked = policyActionGate(action, policy, wallet?.address, wallet?.chainId);
@@ -143,11 +143,11 @@ export default function WalletPanel({
               });
             }}>{label}</button><small>{blocked || `${role} approval required in your wallet.`}</small></div>;
         })}</div><p className="subtle">Claim payout is released only by the verified three-oracle path. Safe completion returns coverage to the insurer.</p></section>
-    <aside className="panel wallet-card"><span className="eyebrow">Your signing account</span><div className="wallet-glyph" aria-hidden="true">â†—</div><h2>{wallet ? shortAddress(wallet.address) : 'Connect your wallet.'}</h2>
+    <aside className="panel wallet-card"><span className="eyebrow">Your signing account</span><div className="wallet-glyph" aria-hidden="true">↗</div><h2>{wallet ? shortAddress(wallet.address) : 'Connect your wallet.'}</h2>
       <p>Sign policy transactions with your browser wallet. Your private keys stay in your wallet.</p>
       {wallet && <><div className="wallet-balance">{wallet.balance}<span>ETH</span></div><span className={`status ${wallet.chainId === 31337 ? 'positive' : 'warning'}`}>{wallet.network}</span><p className="mono break-word">{wallet.address}</p></>}
       {error && <p role="alert" className="notice error">{error}</p>}
-      <button className="button" disabled={busy || pending} onClick={wallet ? disconnect : connect}>{busy ? 'Waiting for walletâ€¦' : wallet ? 'Disconnect view' : 'Connect browser wallet'}</button>
+      <button className="button" disabled={busy || pending} onClick={wallet ? disconnect : connect}>{busy ? 'Waiting for wallet…' : wallet ? 'Disconnect view' : 'Connect browser wallet'}</button>
       {wallet && wallet.chainId !== 31337 && <button className="button secondary" disabled={busy || pending} onClick={switchChain}>Switch to local test chain</button>}
       <p className="subtle">Only Hardhat Localhost (31337) is enabled for this demo. Use dedicated test accounts and test ETH.</p></aside>
     {transaction && <div className={`notice transaction-notice ${transaction.stage === 'error' ? 'error' : ''}`} role="status"><strong>{transaction.stage === 'confirmed' ? 'Transaction confirmed' : transaction.stage === 'error' ? 'Action needs attention' : 'Transaction in progress'}</strong><span>{transaction.message}</span>{transaction.hash && <code className="break-word">{transaction.hash}</code>}{transaction.stage === 'unknown' && <button className="button secondary" onClick={checkReceipt}>Check original receipt</button>}</div>}
@@ -158,10 +158,10 @@ export default function WalletPanel({
     <dialog ref={dialog} className="transaction-dialog" aria-labelledby="review-title" onCancel={event => {
       if (awaitingWallet) event.preventDefault();else setReview(null);
     }}>
-      {review && <><span className="eyebrow">Review before signing</span><h2 id="review-title">{review.label}</h2><dl className="policy-details"><div><dt>Network</dt><dd>Hardhat Localhost Â· 31337</dd></div><div><dt>Signer</dt><dd className="mono break-word">{review.account}</dd></div>
+      {review && <><span className="eyebrow">Review before signing</span><h2 id="review-title">{review.label}</h2><dl className="policy-details"><div><dt>Network</dt><dd>Hardhat Localhost · 31337</dd></div><div><dt>Signer</dt><dd className="mono break-word">{review.account}</dd></div>
         <div><dt>Contract</dt><dd className="mono break-word">{review.policy.address}</dd></div><div><dt>Value</dt><dd>{review.action === 'fundEscrow' ? review.policy.coverage_eth : review.action === 'payPremium' ? review.policy.premium_eth : '0'} test ETH + gas</dd></div></dl>
         <p>We recheck the deployment receipt, current policy, active account, and exact payment before requesting your wallet signature.</p>
-        {transaction && <p role="status">{transaction.message}</p>}<div className="inline-controls"><button className="button secondary" disabled={awaitingWallet} onClick={() => setReview(null)}>{transaction?.stage === 'unknown' ? 'Close review' : 'Cancel'}</button>{transaction?.stage === 'unknown' ? <button className="button" onClick={checkReceipt}>Check original receipt</button> : <button className="button" disabled={pending} onClick={execute}>{pending ? 'Waiting for walletâ€¦' : 'Continue to wallet'}</button>}</div></>}
+        {transaction && <p role="status">{transaction.message}</p>}<div className="inline-controls"><button className="button secondary" disabled={awaitingWallet} onClick={() => setReview(null)}>{transaction?.stage === 'unknown' ? 'Close review' : 'Cancel'}</button>{transaction?.stage === 'unknown' ? <button className="button" onClick={checkReceipt}>Check original receipt</button> : <button className="button" disabled={pending} onClick={execute}>{pending ? 'Waiting for wallet…' : 'Continue to wallet'}</button>}</div></>}
     </dialog>
   </div>;
 }
