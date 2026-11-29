@@ -20,6 +20,7 @@
 #include <TinyGPS++.h>
 #include <esp_task_wdt.h>
 #include "../../shared/usb_clock.h"
+#include "../../shared/oled_status.h"
 
 #include "mbedtls/md.h"
 #include "mbedtls/ecdsa.h"
@@ -34,8 +35,10 @@
 #define OLED_SDA_PIN 21
 #define OLED_SCL_PIN 22
 
-Adafruit_SH1106G display = Adafruit_SH1106G(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
+Adafruit_SH1106G display = Adafruit_SH1106G(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET, 100000, 100000);
 bool oled_connected = false;
+uint8_t oled_address = 0;
+unsigned long last_oled_probe = 0;
 
 // Screen rotation state (1 = Telemetry, 2 = GPS)
 uint8_t current_screen = 1;
@@ -384,7 +387,7 @@ void renderScreen1_Boot(int progress) {
 
     display.setTextSize(1);
     display.setCursor(34, 54);
-    display.print("BOOTING...");
+    display.print("R2.1 / 29 NOV");
 
     display.display();
 }
@@ -426,7 +429,7 @@ void renderScreen2_Telemetry() {
     drawCloudIcon(94, 2);
     display.setTextSize(1);
     display.setCursor(92, 16);
-    display.print("CLOUD");
+    display.print(DEINSURE_FIRMWARE_REVISION);
 
     if (mqttClient.connected()) {
         // Crisp Bold Checkmark (✓) under CLOUD
@@ -567,13 +570,29 @@ void renderScreen3_GPS() {
 // ==========================================
 void setupOLED() {
     Wire.begin(OLED_SDA_PIN, OLED_SCL_PIN);
-    Wire.setTimeOut(50); // Prevent I2C bus hang during charger plug-in / power surges
-    if (display.begin(0x3C, true) || display.begin(0x3D, true)) {
-        oled_connected = true;
-        Serial.println("[OLED] 1.3\" SH1106 Display initialized successfully.");
+    Wire.setClock(100000);
+    Wire.setTimeOut(50);
+    delay(150); // Allow a separately powered display to finish its own startup.
+    for (unsigned attempt = 0; attempt < 3 && !oled_connected; ++attempt) {
+        oled_connected = initializeOledDisplay(display, Wire, oled_address);
+        if (!oled_connected) delay(250);
+    }
+    last_oled_probe = millis();
+    if (!oled_connected) Serial.println("[OLED] Display not detected on SDA21/SCL22 at 0x3C/0x3D; retrying every 5 seconds.");
+}
+
+void serviceOledConnection() {
+    if (millis() - last_oled_probe < 5000) return;
+    last_oled_probe = millis();
+    if (oled_connected) {
+        Wire.beginTransmission(oled_address);
+        if (Wire.endTransmission() != 0) {
+            oled_connected = false;
+            oled_address = 0;
+            Serial.println("[OLED] Connection lost; telemetry continues while display recovery retries.");
+        }
     } else {
-        oled_connected = false;
-        Serial.println("[OLED] Display not detected on I2C bus.");
+        oled_connected = initializeOledDisplay(display, Wire, oled_address);
     }
 }
 
@@ -699,6 +718,7 @@ void publishTelemetryPacket() {
 
 void setup() {
     Serial.begin(115200);
+    Serial.printf("De-Insure firmware %s / 2026-11-29\n", DEINSURE_FIRMWARE_REVISION);
 
     // Configure ADC precision & attenuation
     analogSetAttenuation(ADC_11db);
@@ -751,6 +771,7 @@ void setup() {
 void loop() {
     esp_task_wdt_reset();
     serviceUsbClock();
+    serviceOledConnection();
 
     // Voltage-based charging is an estimate, not proof the main switch is off.
     // Keep sensor-failure telemetry and MQTT alive while showing the charging view.
