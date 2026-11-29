@@ -21,6 +21,7 @@
 #include <esp_task_wdt.h>
 #include "../../shared/usb_clock.h"
 #include "../../shared/oled_status.h"
+#include "../../shared/wifi_status.h"
 
 #include "mbedtls/md.h"
 #include "mbedtls/ecdsa.h"
@@ -245,7 +246,7 @@ void renderScreen1_Boot(int progress) {
 
     display.setTextSize(1);
     display.setCursor(34, 54);
-    display.print("R2.1 / 29 NOV");
+    display.print("R2.2 / 29 NOV");
 
     display.display();
 }
@@ -453,7 +454,6 @@ void setupCrypto() {
 
 void connectAWS() {
     if (WiFi.status() != WL_CONNECTED) {
-        WiFi.begin(ssid, password);
         return;
     }
     if (!mqttClient.connected()) {
@@ -581,6 +581,7 @@ void setup() {
     dht.begin();
     gpsSerial.begin(9600, SERIAL_8N1, 16, 17);
     setupCrypto();
+    serviceWiFiConnection(ssid, password);
     connectAWS();
 
     last_screen_switch = millis();
@@ -590,6 +591,7 @@ void loop() {
     esp_task_wdt_reset();
     serviceUsbClock();
     serviceOledConnection();
+    serviceWiFiConnection(ssid, password);
 
     // 1. Constantly feed GPS Serial buffer (with bounded read loop)
     updatePhysicalGPS();

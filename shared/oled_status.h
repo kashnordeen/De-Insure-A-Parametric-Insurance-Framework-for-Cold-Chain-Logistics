@@ -2,7 +2,7 @@
 #include <Arduino.h>
 #include <Wire.h>
 
-static const char DEINSURE_FIRMWARE_REVISION[] = "R2.1";
+static const char DEINSURE_FIRMWARE_REVISION[] = "R2.2";
 
 inline uint8_t findOledAddress(TwoWire &bus) {
     for (uint8_t address : {uint8_t(0x3C), uint8_t(0x3D)}) {
