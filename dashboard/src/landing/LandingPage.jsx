@@ -143,7 +143,7 @@ const questions = [
   ['What does De-Insure monitor?', 'The prototype collects signed temperature and humidity readings from an ESP32. The workspace shows sensor history, device connectivity, policy state and transaction records. Location appears only when a real GPS fix is available.'],
   ['How are claims evaluated?', 'The default prototype policy evaluates fresh, signed evidence captured after activation against a declared temperature threshold. A funded, active local policy requires corroborating checks and three oracle votes. ML is a separate anomaly advisory, not a confirmed spoilage diagnosis.'],
   ['Is this a live insurance product?', 'De-Insure is a research prototype. A physical-device claim has been verified on a local blockchain using test currency. Public-network deployment, real-money payouts and field validation of cargo outcomes remain pending.'],
-  ['How does client login work?', 'Connect the client wallet assigned to the current verified policy, select its configured network and sign an expiring message. The app does not collect a password or private key. Signing in does not authorize a payment.'],
+  ['How does client login work?', 'Your administrator creates a username and password and assigns a cargo device, shipment window and optional verified policy. Sign in to see your own cargo location, conditions, oracle checks and policy status. No wallet connection is required.'],
 ];
 
 export default function LandingPage() {
@@ -173,7 +173,7 @@ export default function LandingPage() {
       <button className="di-menu-toggle" ref={menuButton} onClick={() => setMenu(!menu)} aria-expanded={menu} aria-controls="di-navigation" aria-label={menu ? 'Close menu' : 'Open menu'}><Icon name={menu ? 'close' : 'menu'} /></button>
       <nav id="di-navigation" className={menu ? 'di-nav di-nav-open' : 'di-nav'} aria-label="Main navigation" onClick={event => { if (event.target.closest('a')) setMenu(false); }}>
         <a href="#platform">The platform</a><a href="#how-it-works">How it works</a><a href="#evidence">Built on evidence</a>
-        <div className="di-nav-actions"><a href="#login" className="di-login-link">Client login</a><a href="#/admin-login" className="di-button di-button-small">Admin login</a></div>
+        <div className="di-nav-actions"><a href="#/client-login" className="di-login-link">Client login</a><a href="#/admin-login" className="di-button di-button-small">Admin login</a></div>
       </nav>
     </div></header>
     <main id="di-main" tabIndex="-1">
@@ -211,7 +211,7 @@ export default function LandingPage() {
       </section>
 
       <section className="di-login-section" id="login" aria-labelledby="di-login-heading"><div className="di-section di-login-layout"><div className="di-login-copy" data-reveal><h2 id="di-login-heading">Your journey.<br />Your workspace.</h2><p>See the conditions. Understand your coverage.<br />Stay close to what matters.</p><a className="di-button di-button-light" href="#/dashboard"><Icon name="grid" size={18} />Open monitoring dashboard</a><span className="di-login-caption">Administrator sign-in opens the monitoring dashboard.</span></div>
-        <div className="di-access-card" data-reveal><span className="di-access-icon"><Icon name="user" size={27} /></span><h3>Welcome back.</h3><p>Access your client portal with the wallet assigned to your policy.</p><ol><li><span>1</span>Connect your browser wallet</li><li><span>2</span>Select your policy’s client account</li><li><span>3</span>Sign a secure, expiring message</li></ol><a className="di-button di-access-button" href="#/client"><Icon name="wallet" size={18} />Continue to client login</a><p className="di-access-note"><Icon name="shield" size={16} /><span>No password. No private key.<br />Sign-in does not authorize a payment.</span></p></div>
+        <div className="di-access-card" data-reveal><span className="di-access-icon"><Icon name="user" size={27} /></span><h3>Welcome back.</h3><p>Access your shipment workspace with the login details provided by your administrator.</p><ol><li><span>1</span>Receive your client login details</li><li><span>2</span>Sign in with your username and password</li><li><span>3</span>View your assigned shipment and policy</li></ol><a className="di-button di-access-button" href="#/client-login"><Icon name="user" size={18} />Continue to client login</a><p className="di-access-note"><Icon name="shield" size={16} /><span>Admin-issued access.<br />Only your assigned shipment is visible.</span></p></div>
       </div></section>
 
       <section className="di-faq di-section" aria-labelledby="di-faq-heading"><div data-reveal><h2 id="di-faq-heading">A little more<br /> <span>certainty.</span></h2><p>The details behind the journey.</p></div><div className="di-faq-list">{questions.map(([question, answer]) => <details key={question}><summary>{question}<span className="di-faq-toggle" aria-hidden="true" /></summary><p>{answer}</p></details>)}</div></section>

@@ -89,7 +89,7 @@ export default function AdminAccess({ page, children, navigate }) {
         <label htmlFor="di-admin-password">Password</label><div className="di-admin-password"><input id="di-admin-password" name="password" type={visible ? 'text' : 'password'} autoComplete="current-password" placeholder="Enter your password" required maxLength={128} disabled={busy} aria-describedby={error ? 'di-admin-error' : undefined} /><button type="button" onClick={() => setVisible(!visible)} aria-label={visible ? 'Hide password' : 'Show password'} aria-pressed={visible}>{visible ? 'Hide' : 'Show'}</button></div>
         {error && <p className="di-admin-error" id="di-admin-error" role="alert">{error}</p>}
         <button type="submit" className="di-admin-submit" disabled={busy}>{busy ? <><span className="di-admin-spinner" />Verifying credentials…</> : 'Log in to dashboard'}</button>
-      </form><p className="di-admin-privacy"><Icon name="shield" size={17} /><span>Secure administrator access.<br />Your password stays out of browser storage.</span></p><div className="di-admin-client">Tracking your own shipment? <a href="#/client">Client login</a></div></div></section>
+      </form><p className="di-admin-privacy"><Icon name="shield" size={17} /><span>Secure administrator access.<br />Your password stays out of browser storage.</span></p><div className="di-admin-client">Tracking your own shipment? <a href="#/client-login">Client login</a></div></div></section>
     </main><footer className="di-admin-footer">Signed evidence. Transparent decisions.</footer>
   </div>;
 }
