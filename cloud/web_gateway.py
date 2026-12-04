@@ -23,6 +23,8 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from ml.http_config import ui_origins
+from cloud.client_accounts import ClientAccounts, ClientAccessError
+from cloud.client_snapshot import client_snapshot, policy_binding
 
 GET_ROUTES = {"/health", "/telemetry", "/decision", "/contract", "/history", "/events", "/auth/session"}
 POST_ROUTES = {"/auth/challenge", "/auth/login", "/auth/logout"}
@@ -35,7 +37,7 @@ CSP = "; ".join([
 
 
 class Gateway:
-    def __init__(self, static_root, origin, username, password, *, local=False):
+    def __init__(self, static_root, origin, username, password, *, local=False, clients=None, client_source=None):
         if not (local and origin == "http://127.0.0.1:8080"):
             if not origin:
                 raise ValueError("An exact public HTTPS origin is required")
@@ -52,6 +54,12 @@ class Gateway:
         self.admin_sessions = {}
         self.failed = {}
         self.lock = threading.Lock()
+        self.clients = clients
+        self.client_attempts = {}
+        self.snapshot_lock = threading.Lock()
+        self.snapshot_cache = None
+        self.snapshot_cached_at = 0
+        self.client_source = client_source or self.load_client_source
 
     def response(self, start, status, body, headers=(), *, head=False):
         if isinstance(body, str):
@@ -162,13 +170,145 @@ class Gateway:
             self.failed.pop(address, None)
         return reply(200, {"authenticated": True}, [("Set-Cookie", self.admin_cookie(token))])
 
+    def portal_cookie(self, token='', *, logout=False):
+        value = f'deinsure_portal={token}; HttpOnly; SameSite=Strict; Path=/api/client; Max-Age={0 if logout else 1800}'
+        return value + ('; Secure' if self.origin.startswith('https://') else '')
+
+    @staticmethod
+    def portal_token(environ):
+        try:
+            cookie = SimpleCookie()
+            cookie.load(environ.get('HTTP_COOKIE', ''))
+            return cookie['deinsure_portal'].value if 'deinsure_portal' in cookie else None
+        except Exception:
+            return None
+
+    def portal_body(self, environ):
+        allowed = {self.origin}
+        if self.local:
+            allowed.update({'http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:5174', 'http://127.0.0.1:5174'})
+        if environ.get('HTTP_ORIGIN') not in allowed:
+            raise ClientAccessError('Use the De-Insure website to submit this request.', 403)
+        try:
+            length = int(environ.get('CONTENT_LENGTH', '0'))
+        except ValueError:
+            raise ClientAccessError('Invalid request.') from None
+        if not 0 < length <= 2048:
+            raise ClientAccessError('Request is too large.', 413)
+        if environ.get('CONTENT_TYPE', '').split(';', 1)[0] != 'application/json':
+            raise ClientAccessError('A JSON request is required.', 415)
+        try:
+            data = environ['wsgi.input'].read(length)
+            if len(data) != length:
+                raise ValueError()
+            body = json.loads(data)
+            if not isinstance(body, dict):
+                raise ValueError()
+            return body
+        except (ValueError, UnicodeError, RecursionError):
+            raise ClientAccessError('Invalid request.') from None
+
+    def load_client_source(self):
+        with self.snapshot_lock:
+            now = time.monotonic()
+            if self.snapshot_cache is not None and now - self.snapshot_cached_at < 2:
+                return self.snapshot_cache
+            connection = None
+            result = {'available': False}
+            try:
+                connection = http.client.HTTPConnection('127.0.0.1', 5001, timeout=5)
+                connection.request('GET', '/client_snapshot', headers={'Host': '127.0.0.1:5001', 'Origin': self.origin})
+                response = connection.getresponse()
+                payload = response.read(1024 * 1024 + 1)
+                if response.status == 200 and len(payload) <= 1024 * 1024:
+                    data = json.loads(payload)
+                    if isinstance(data, dict):
+                        result = {**data, 'available': True}
+            except (OSError, http.client.HTTPException, ValueError):
+                pass
+            finally:
+                if connection is not None:
+                    connection.close()
+            self.snapshot_cache, self.snapshot_cached_at = result, time.monotonic()
+            return result
+
+    def client_routes(self, environ, start, path, *, administrator=False):
+        reply = lambda status, data, headers=(): self.response(start, status, json.dumps(data, allow_nan=False), headers)
+        try:
+            if administrator and not self.authenticated(environ):
+                return reply(401, {'message': 'Administrator sign-in is required.'})
+            if self.clients is None:
+                return reply(503, {'message': 'Client access has not been configured. Contact your administrator.'})
+            method = environ['REQUEST_METHOD']
+            if environ.get('QUERY_STRING'):
+                return reply(400, {'message': 'Client requests do not accept account or shipment overrides.'})
+            body = self.portal_body(environ) if method == 'POST' else None
+            token = self.portal_token(environ)
+            if administrator:
+                fields = {'name', 'username', 'shipment_ref', 'device_id', 'starts_at', 'ends_at', 'min_temp', 'max_temp', 'assign_current_policy'}
+                if path == '/api/admin/clients' and method == 'GET':
+                    source = self.client_source()
+                    observations = [source.get('reading') or {}, *(source.get('records') or [])]
+                    devices = sorted({row['device_id'] for row in observations if isinstance(row, dict) and isinstance(row.get('device_id'), str)})[:32]
+                    return reply(200, {'clients': self.clients.list(), 'devices': devices,
+                                       'policy_available': policy_binding(source.get('policy') or {}) is not None})
+                if method != 'POST':
+                    return reply(405, {'message': 'Use a supported client-management action.'})
+                if set(body) - (fields | {'action'}):
+                    raise ClientAccessError('The request contains unsupported fields.')
+                binding = None
+                if body.get('assign_current_policy') is True:
+                    binding = policy_binding((self.client_source().get('policy') or {}))
+                    if not binding:
+                        raise ClientAccessError('A verified active policy is not available. Save without linking a policy, or retry after setup.', 409)
+                if path == '/api/admin/clients':
+                    result = self.clients.create(body, binding)
+                    return reply(201, result)
+                identifier = path.removeprefix('/api/admin/clients/')
+                if not identifier or '/' in identifier or len(identifier) > 64:
+                    return reply(404, {'message': 'Client not found.'})
+                result = self.clients.update(identifier, body, binding)
+                return reply(200, result)
+            if path == '/api/client/session' and method == 'GET':
+                client = self.clients.session(token, self.origin)
+                return reply(200, {'authenticated': bool(client), **({'client': client} if client else {})})
+            if path == '/api/client/login' and method == 'POST':
+                if set(body) != {'username', 'password'}:
+                    raise ClientAccessError('Enter your administrator-issued username and password.')
+                address, now = environ.get('REMOTE_ADDR', 'unknown'), time.monotonic()
+                with self.lock:
+                    self.client_attempts = {key: value for key, value in self.client_attempts.items() if value[0] > now - 60}
+                    began, count = self.client_attempts.get(address, (now, 0))
+                    if count >= 20 or (address not in self.client_attempts and len(self.client_attempts) >= 512):
+                        return reply(429, {'message': 'Too many attempts. Wait a minute and try again.'}, [('Retry-After', '60')])
+                    self.client_attempts[address] = (began, count + 1)
+                new_token = self.clients.login(body.get('username'), body.get('password'), self.origin)
+                self.clients.logout(token)
+                return reply(200, {'authenticated': True}, [('Set-Cookie', self.portal_cookie(new_token))])
+            if path == '/api/client/logout' and method == 'POST':
+                self.clients.logout(token)
+                return reply(200, {'authenticated': False}, [('Set-Cookie', self.portal_cookie(logout=True))])
+            if path == '/api/client/dashboard' and method == 'GET':
+                client = self.clients.session(token, self.origin)
+                if not client:
+                    return reply(401, {'message': 'Your client session has expired. Please sign in again.'})
+                data = client_snapshot(client, self.client_source())
+                if self.clients.session(token, self.origin) != client:
+                    return reply(401, {'message': 'Your access changed. Please sign in again.'})
+                return reply(200, data)
+            return reply(404, {'message': 'Client route not found.'})
+        except ClientAccessError as error:
+            return reply(error.status, {'message': str(error)})
+        except Exception:
+            return reply(503, {'message': 'Client access is temporarily unavailable. Please retry.'})
+
     def __call__(self, environ, start):
         method = environ.get("REQUEST_METHOD", "GET")
         path = environ.get("PATH_INFO", "/")
         head = method == "HEAD"
         reply = lambda status, body, headers=(): self.response(start, status, body, headers, head=head)
         origins = {None, self.origin}
-        if self.local and path.startswith("/api/admin/"):
+        if self.local and path.startswith(("/api/admin/", "/api/client/")):
             origins.update({"http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:5174", "http://127.0.0.1:5174"})
         if environ.get("HTTP_HOST") != self.host or environ.get("HTTP_ORIGIN") not in origins:
             return reply(403, '{"error":"TRUSTED_ORIGIN_REQUIRED"}')
@@ -181,6 +321,10 @@ class Gateway:
             return reply(200, '{"service":"gateway_ready"}')
         if method not in {"GET", "HEAD", "POST"}:
             return reply(405, '{"error":"METHOD_NOT_ALLOWED"}')
+        if path == '/api/admin/clients' or path.startswith('/api/admin/clients/'):
+            return self.client_routes(environ, start, path, administrator=True)
+        if path.startswith('/api/client/'):
+            return self.client_routes(environ, start, path)
         if path.startswith("/api/admin/"):
             return self.admin_auth(environ, start, path)
         if not path.startswith("/") or "\\" in path or "\x00" in path or any(part.startswith(".") for part in path.split("/") if part):
@@ -286,7 +430,10 @@ def main():
     if not isinstance(config, dict) or set(config) != {"public_origin", "username", "password"} or not all(isinstance(value, str) for value in config.values()):
         raise ValueError("Gateway configuration must contain exactly public_origin, username, and password")
     origin = "http://127.0.0.1:8080" if args.local else config["public_origin"]
-    app = Gateway(ROOT / "dashboard/dist", origin, config["username"], config["password"], local=args.local)
+    telemetry_path = os.environ.get('DEINSURE_DB_PATH')
+    client_path = os.environ.get('DEINSURE_CLIENT_DB_PATH') or (str(Path(telemetry_path).with_name('client_access.sqlite3')) if telemetry_path else str(ROOT / '.local-appdata/client_access.sqlite3'))
+    clients = ClientAccounts(client_path)
+    app = Gateway(ROOT / "dashboard/dist", origin, config["username"], config["password"], local=args.local, clients=clients)
     from waitress import serve
     print("Private workspace gateway ready on loopback port 8080; HTTPS proxy required for remote access", flush=True)
     serve(app, listen="127.0.0.1:8080", threads=8, channel_timeout=30, connection_limit=100,

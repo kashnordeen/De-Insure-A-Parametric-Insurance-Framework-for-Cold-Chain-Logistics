@@ -57,3 +57,17 @@ class ApiSecurityTests(unittest.TestCase):
             head, body = request("/history")
         self.assertIn("503", head)
         self.assertEqual(body, {"error": "STORAGE_UNAVAILABLE"})
+
+    def test_internal_client_snapshot_redacts_payload_and_survives_unavailable_dependencies(self):
+        with patch.object(oracle_aws, 'latest_telemetry', {'updated': time.time(), 'temp': 5,
+                         'device_id': 'assigned-device', 'seq': 9, 'signed_payload': 'private signature'}), \
+             patch.object(oracle_aws, 'get_latest_telemetry', side_effect=OSError('private path')), \
+             patch.object(oracle_aws, 'get_contract_status', side_effect=OSError('private credentials')):
+            head, body = request('/client_snapshot')
+        self.assertIn('200', head)
+        self.assertTrue(body['reading']['online'])
+        self.assertEqual(body['reading']['device_id'], 'assigned-device')
+        self.assertNotIn('signed_payload', body['reading'])
+        self.assertEqual(body['records'], [])
+        self.assertFalse(body['policy']['connected'])
+        self.assertIn('403', request('/client_snapshot', host='attacker.example:5001')[0])

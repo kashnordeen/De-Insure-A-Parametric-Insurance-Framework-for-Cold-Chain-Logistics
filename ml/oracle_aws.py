@@ -69,7 +69,7 @@ def evaluate_packet(packet):
         temp_history.clear()
         HISTORY_DEPLOYMENT = current_deployment
     if data["temp"] is None or data["hum"] is None:
-        latest_decision = {"status": "SENSOR_UNAVAILABLE", "node_evaluations": []}
+        latest_decision = {"status": "SENSOR_UNAVAILABLE", "node_evaluations": [], "device_id": data['device_id'], "seq": data.get('seq')}
         return True, "VALID_TELEMETRY"
 
     now = data["timestamp"]
@@ -83,11 +83,12 @@ def evaluate_packet(packet):
         )
     except Exception as exc:
         last_error = f"INFERENCE_UNAVAILABLE: {exc}"
-        latest_decision = {"status": "INFERENCE_UNAVAILABLE", "node_evaluations": []}
+        latest_decision = {"status": "INFERENCE_UNAVAILABLE", "node_evaluations": [], "device_id": data['device_id'], "seq": data.get('seq')}
         return True, "VALID_TELEMETRY"
     policy_vote = data["temp"] > 15.0
     approved = bool(ml_vote and policy_vote)
     latest_decision = {
+        "device_id": data['device_id'], "seq": data.get('seq'),
         "status": "CLAIM_APPROVED" if approved else "MONITORING",
         "risk_probability": probability,
         "node_evaluations": [
@@ -389,6 +390,19 @@ class TelemetryHandler(BaseHTTPRequestHandler):
                 "source": SOURCE_NAME,
             }
             body.pop("signed_payload", None)
+        elif route.path == '/client_snapshot':
+            fresh = latest_telemetry['updated'] > 0 and time.time() - latest_telemetry['updated'] < 120
+            reading = {**latest_telemetry, 'online': fresh}
+            reading.pop('signed_payload', None)
+            try:
+                records = list(reversed(get_latest_telemetry(180)))
+            except Exception:
+                records = []
+            try:
+                policy = get_contract_status()
+            except Exception:
+                policy = {'connected': False, 'state': 'Unknown'}
+            body = {'reading': reading, 'records': records, 'policy': policy, 'decision': decision_snapshot()}
         elif route.path == "/history":
             try:
                 limit = int(parse_qs(route.query).get("limit", ["180"])[0])
