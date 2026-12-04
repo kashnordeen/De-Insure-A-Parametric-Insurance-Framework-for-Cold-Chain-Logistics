@@ -15,7 +15,7 @@ class GatewayTests(unittest.TestCase):
         self.addCleanup(self.folder.cleanup)
         root = Path(self.folder.name)
         (root / "assets").mkdir()
-        (root / "index.html").write_text("<html>Private cargo workspace</html>")
+        (root / "index.html").write_text("<html>De-Insure landing page</html>")
         (root / "assets/app.js").write_text("console.info('ready')")
         self.gateway = Gateway(root, "https://cargo.example.org", "mentor", "a-test-password-with-at-least-24-chars")
         self.auth = "Basic " + base64.b64encode(b"mentor:a-test-password-with-at-least-24-chars").decode()
@@ -32,8 +32,10 @@ class GatewayTests(unittest.TestCase):
         response["body"] = b"".join(self.gateway(environ, start))
         return response
 
-    def test_dashboard_and_live_reads_require_gateway_authentication(self):
-        for path in ("/", "/assets/app.js", "/api/telemetry", "/api/auth/session"):
+    def test_landing_assets_are_public_and_live_reads_require_authentication(self):
+        for path in ("/", "/assets/app.js"):
+            self.assertTrue(self.call(path, authenticated=False)["status"].startswith("200"))
+        for path in ("/api/health", "/api/telemetry", "/api/contract", "/api/auth/session"):
             response = self.call(path, authenticated=False)
             self.assertTrue(response["status"].startswith("401"))
             self.assertNotIn(b"Private cargo", response["body"])
@@ -48,10 +50,10 @@ class GatewayTests(unittest.TestCase):
         for path in ("/../.env", "/assets/../../.env", "/assets\\..\\secret", "/.env", "/api/../health", "/api/admin", "/api/eth_sendTransaction"):
             self.assertTrue(self.call(path)["status"].startswith(("400", "403", "404")))
 
-    def test_shared_link_navigation_still_requires_authentication(self):
+    def test_shared_link_navigation_opens_public_landing(self):
         navigation = {"HTTP_SEC_FETCH_SITE": "cross-site", "HTTP_SEC_FETCH_MODE": "navigate",
                       "HTTP_SEC_FETCH_DEST": "document"}
-        self.assertTrue(self.call(authenticated=False, **navigation)["status"].startswith("401"))
+        self.assertTrue(self.call(authenticated=False, **navigation)["status"].startswith("200"))
         self.assertTrue(self.call(**navigation)["status"].startswith("200"))
         self.assertTrue(self.call(HTTP_ORIGIN="https://evil.example.org", **navigation)["status"].startswith("403"))
 
@@ -90,9 +92,22 @@ class GatewayTests(unittest.TestCase):
 
     def test_brute_force_requests_are_bounded_without_locking_valid_visitors_out(self):
         for _ in range(20):
-            self.assertTrue(self.call(authenticated=False)["status"].startswith("401"))
-        self.assertTrue(self.call(authenticated=False)["status"].startswith("429"))
+            self.assertTrue(self.call("/api/telemetry", authenticated=False)["status"].startswith("401"))
+        self.assertTrue(self.call("/api/telemetry", authenticated=False)["status"].startswith("429"))
         self.assertTrue(self.call()["status"].startswith("200"))
+
+    def test_public_static_allowlist_does_not_expose_source_or_private_files(self):
+        root = Path(self.folder.name)
+        (root / "assets/private.json").write_text('{"private":true}')
+        (root / "assets/source.py").write_text('private = True')
+        (root / "landing").mkdir()
+        (root / "landing/image.webp").write_bytes(b'illustrative-image')
+        self.assertTrue(self.call("/landing/image.webp", authenticated=False)["status"].startswith("200"))
+        for path in ("/assets/private.json", "/assets/source.py", "/cloud/web_gateway.py", "/.env", "/assets/../.env"):
+            self.assertTrue(self.call(path, authenticated=False)["status"].startswith(("400", "401")))
+        response = self.call("/", authenticated=False, REQUEST_METHOD="HEAD")
+        self.assertTrue(response["status"].startswith("200"))
+        self.assertEqual(response["body"], b'')
 
     def test_insecure_or_invalid_public_config_fails_closed(self):
         for origin in ("http://cargo.example.org", "https://cargo.example.org/path", "https://user:pass@cargo.example.org"):

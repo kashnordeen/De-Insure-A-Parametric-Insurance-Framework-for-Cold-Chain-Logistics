@@ -1,4 +1,4 @@
-"""Private single-origin pilot gateway. API and EVM RPC remain loopback-only.
+"""Public landing assets with a private, single-origin monitoring API.
 
 Serve with Waitress on 127.0.0.1:8080 behind an HTTPS reverse proxy. No route can
 proxy arbitrary URLs, source files, private keys, or blockchain RPC methods.
@@ -183,6 +183,15 @@ class Gateway:
             return reply(405, '{"error":"METHOD_NOT_ALLOWED"}')
         if path.startswith("/api/admin/"):
             return self.admin_auth(environ, start, path)
+        if not path.startswith("/") or "\\" in path or "\x00" in path or any(part.startswith(".") for part in path.split("/") if part):
+            return reply(400, '{"error":"INVALID_PATH"}')
+        # Only the built presentation assets are public. Monitoring reads and
+        # wallet/session APIs still pass through the authentication gate.
+        public_asset = (path == "/" or path in {"/esp32_hardware_sensors.jpg", "/coldchain_arch_diagram.jpg", "/maps/world.json"}
+                        or (path.startswith(("/assets/", "/landing/"))
+                            and Path(path).suffix.lower() in {".js", ".css", ".webp", ".woff2", ".svg", ".jpg", ".png"}))
+        if method in {"GET", "HEAD"} and public_asset:
+            return self.static(environ, start, path)
         # Waitress does not trust public forwarded-client headers. This is a
         # bounded per-proxy credential limiter for a restricted pilot.
         address = environ.get("REMOTE_ADDR", "unknown")
@@ -196,8 +205,6 @@ class Gateway:
             if not authenticated:
                 self.failed[address] = (attempted, count + 1)
                 return reply(401, '{"error":"WORKSPACE_LOGIN_REQUIRED"}', [("WWW-Authenticate", 'Basic realm="De-Insure", charset="UTF-8"')])
-        if not path.startswith("/") or "\\" in path or "\x00" in path or any(part.startswith(".") for part in path.split("/") if part):
-            return reply(400, '{"error":"INVALID_PATH"}')
         if path.startswith("/api/"):
             route = path[4:]
             if (method == "GET" and route in GET_ROUTES) or (method == "POST" and route in POST_ROUTES):
@@ -205,6 +212,10 @@ class Gateway:
             return reply(404, '{"error":"ROUTE_NOT_FOUND"}')
         if method not in {"GET", "HEAD"}:
             return reply(405, '{"error":"METHOD_NOT_ALLOWED"}')
+        return self.static(environ, start, path)
+
+    def static(self, environ, start, path):
+        reply = lambda status, body, headers=(): self.response(start, status, body, headers, head=environ.get("REQUEST_METHOD") == "HEAD")
         target = (self.root / ("index.html" if path == "/" else path.lstrip("/"))).resolve()
         if not target.is_relative_to(self.root) or not target.is_file():
             return reply(404, '{"error":"NOT_FOUND"}')
