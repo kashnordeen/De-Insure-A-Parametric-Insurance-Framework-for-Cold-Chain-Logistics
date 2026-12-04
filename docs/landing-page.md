@@ -25,6 +25,14 @@ For local development, run `cloud/web_gateway.py --local --config <private-gatew
 
 The local preview was verified with the existing gateway configuration. Invalid credentials show an error and direct dashboard navigation shows the login form. Server tests exercise successful login, cookie authorization, expiry, rotation, logout, malformed requests, cross-origin rejection and rate limiting. The browser's successful credential flow was not exercised with the owner's password.
 
+## Hosted rollout — 4 December 2026
+
+The existing EC2 host at `https://deinsure.13.233.147.186.sslip.io/` was updated with release `web-20261204T105838Z`. The earlier GitHub push had not updated its November 30 build. This rollout installed only the current frontend build and gateway code; it did not migrate telemetry, replace credentials or alter cloud resources. The previous web files are retained at `/opt/deinsure/.web-backups/web-20261204T105838Z`, with an automatic rollback path used by the installer.
+
+Live HTTPS checks confirmed an anonymous 200 response containing the new landing entry, four public entry assets, anonymous 401 responses for telemetry and policy APIs, and the administrator session endpoint. A separate HTTPS check verified successful administrator login, Secure/HttpOnly/SameSite cookie flags, authenticated API access, logout and rejection after logout. Credentials and session tokens were not printed. The backend reported its transport connected during verification; fresh device measurements were not part of this deployment check.
+
+Chrome verification confirmed the hero image, landing heading, Admin login page and hero button destination. The live tab was returned to the landing page. Sixteen gateway/access-control tests passed for the public landing change. Machine-readable verification results and the exact file manifest remain in the ignored local release directory under `.local-appdata/aws-host-20261130/`.
+
 ## Design and behavior
 
 - Navy, blue and white extend the existing dashboard identity. Self-hosted Manrope, cargo-terminal imagery and editorial typography introduce the project.
