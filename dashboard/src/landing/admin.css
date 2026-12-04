@@ -1,0 +1,48 @@
+.di-admin-page { min-height: 100svh; background: #fbfcfe; color: #132e46; font: 400 16px/1.7 Manrope, 'Segoe UI', sans-serif; -webkit-font-smoothing: antialiased; }
+.di-admin-page *, .di-admin-page *::before, .di-admin-page *::after { box-sizing: border-box; }
+.di-admin-page :is(h1,h2,p) { margin: 0; color: inherit; }
+.di-admin-page a { color: inherit; text-decoration: none; }
+.di-admin-header { max-width: 1440px; margin: auto; height: 90px; padding: 0 48px; display: flex; justify-content: space-between; align-items: center; }
+.di-admin-back { font-size: 14px; font-weight: 600; border-bottom: 1px solid #bacbdb; padding-bottom: 3px; }
+.di-admin-layout { display: grid; grid-template-columns: 1fr 1fr; min-height: 650px; max-width: 1392px; margin: 0 auto; padding: 0 24px; }
+.di-admin-story { position: relative; overflow: hidden; border-radius: 14px; color: white; display: flex; flex-direction: column; justify-content: center; min-height: 650px; background: #0b2136; }
+.di-admin-story > img, .di-admin-story-shade { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.di-admin-story > img { object-position: 40% center; }
+.di-admin-story-shade { background: linear-gradient(145deg, #081c30c9, #081c30e8); }
+.di-admin-story-content { position: relative; padding: 65px; }
+.di-admin-story-content > svg { color: #b8d9ff; margin-bottom: 32px; }
+.di-admin-story h2 { font-size: clamp(32px, 3.4vw, 48px); line-height: 1.18; letter-spacing: -.04em; font-weight: 550; }
+.di-admin-story p { color: #d2dfed; font-size: 15px; margin-top: 24px; max-width: 340px; }
+.di-admin-capabilities { display: grid; gap: 15px; margin-top: 38px; color: #d2dfed; font-size: 13px; }
+.di-admin-capabilities > span { display: flex; align-items: center; gap: 11px; }
+.di-admin-story-footer { position: absolute; left: 65px; bottom: 28px; font-size: 11px; color: #b9ccdf; }
+.di-admin-form-section { display: flex; align-items: center; justify-content: center; padding: 55px; }
+.di-admin-form-wrap { width: 100%; max-width: 370px; }
+.di-admin-emblem { width: 54px; height: 54px; display: grid; place-items: center; background: #edf3ff; color: #2463eb; border-radius: 13px; margin-bottom: 26px; }
+.di-admin-form-wrap h1 { font-size: clamp(27px, 2.7vw, 36px); letter-spacing: -.04em; line-height: 1.25; font-weight: 650; }
+.di-admin-form-wrap h1:focus { outline: none; }
+.di-admin-form-wrap > p { color: #52677a; font-size: 14px; margin-top: 16px; line-height: 1.85; }
+.di-admin-form-wrap form { margin-top: 29px; }
+.di-admin-form-wrap label { display: block; font-size: 13px; font-weight: 650; margin: 20px 0 8px; }
+.di-admin-form-wrap input { width: 100%; min-height: 50px; background: white; color: #132e46; border: 1px solid #cbd7e2; border-radius: 7px; font: inherit; font-size: 16px; padding: 12px 14px; caret-color: #2463eb; transition: border-color .2s; }
+.di-admin-form-wrap input::placeholder { color: #6b7e8f; font-size: 13px; }
+.di-admin-form-wrap input:hover { border-color: #7a9bc2; }
+.di-admin-password { position: relative; }
+.di-admin-password input { padding-right: 65px; }
+.di-admin-password button { position: absolute; top: 4px; bottom: 4px; right: 5px; min-width: 50px; color: #285b9c; background: transparent; border: 0; border-radius: 5px; font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; }
+.di-admin-password button:hover { background: #edf3ff; }
+.di-admin-submit { width: 100%; min-height: 51px; border: 0; border-radius: 7px; background: #132e46; color: white; font: inherit; font-weight: 650; font-size: 14px; margin-top: 26px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 10px; transition: background .2s; }
+.di-admin-submit:hover { background: #2463eb; }
+.di-admin-submit:disabled { opacity: .65; cursor: wait; }
+.di-admin-page :is(input,button,a):focus-visible { outline: 3px solid #4588f5; outline-offset: 4px; }
+.di-admin-form-wrap .di-admin-privacy { display: flex; gap: 10px; align-items: center; font-size: 11px; margin-top: 20px; line-height: 1.7; }
+.di-admin-client { margin-top: 33px; border-top: 1px solid #dce4eb; padding-top: 23px; font-size: 12px; color: #52677a; }
+.di-admin-client a { color: #245bd4; font-weight: 700; margin-left: 3px; }
+.di-admin-client a:hover { text-decoration: underline; }
+.di-admin-form-wrap .di-admin-error { margin-top: 17px; background: #fff1ed; color: #933c2d; border-radius: 6px; padding: 12px; font-size: 13px; line-height: 1.7; }
+.di-admin-footer { text-align: center; color: #52677a; font-size: 11px; padding: 25px; }
+.di-admin-session-error { padding: 12px 24px; background: #fff1ed; color: #933c2d; font: 14px/1.7 Manrope, sans-serif; }
+.di-admin-spinner { width: 15px; height: 15px; border: 2px solid #ffffff60; border-top-color: white; border-radius: 50%; animation: di-orbit-turn .8s linear infinite; }
+@media (max-width: 1050px) { .di-admin-story-content { padding: 45px; } .di-admin-story-footer { left: 45px; } .di-admin-form-section { padding: 40px; } }
+@media (max-width: 700px) { .di-admin-header { height: 77px; padding: 0 24px; } .di-admin-back { font-size: 12px; } .di-admin-layout { grid-template-columns: 1fr; padding: 0 20px; min-height: 0; } .di-admin-story { display: none; } .di-admin-form-section { padding: 35px 8px 40px; } .di-admin-form-wrap { max-width: 420px; } .di-admin-form-wrap h1 { font-size: 31px; } .di-admin-footer { padding: 12px 25px 28px; } }
+@media (prefers-reduced-motion: reduce) { .di-admin-page * { animation: none !important; transition: none !important; } }

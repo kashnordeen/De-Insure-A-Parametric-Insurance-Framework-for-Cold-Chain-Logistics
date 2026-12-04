@@ -16,8 +16,8 @@ export default defineConfig(({ command, isPreview }) => {
   }
   return { plugins: [react()],
     server: { host: '127.0.0.1', allowedHosts: ['localhost', '127.0.0.1'], headers,
-      proxy: { '/api/auth': { target: process.env.VITE_API_BASE_URL || 'http://127.0.0.1:5001', rewrite: path => path.replace(/^\/api/, '') } } },
+      proxy: { '/api/admin': { target: 'http://127.0.0.1:8080', changeOrigin: true }, '/api/auth': { target: process.env.VITE_API_BASE_URL || 'http://127.0.0.1:5001', rewrite: path => path.replace(/^\/api/, '') } } },
     preview: { host: '127.0.0.1', allowedHosts: ['localhost', '127.0.0.1'], headers,
-      proxy: { '/api/auth': { target: process.env.VITE_API_BASE_URL || 'http://127.0.0.1:5001', rewrite: path => path.replace(/^\/api/, '') } } },
+      proxy: { '/api/admin': { target: 'http://127.0.0.1:8080', changeOrigin: true }, '/api/auth': { target: process.env.VITE_API_BASE_URL || 'http://127.0.0.1:5001', rewrite: path => path.replace(/^\/api/, '') } } },
   }
 })

@@ -2383,3 +2383,6 @@ main>.tracking-grid,main>.analytics-grid,main>.client-layout {
     scroll-behavior: auto!important;
   }
 }
+
+.workspace-home { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: #2463eb; font-size: 12px; margin-right: 16px; padding: 8px 0; }
+@media (max-width: 500px) { .workspace-home { margin-right: 8px; } .workspace-home span { display: none; } }

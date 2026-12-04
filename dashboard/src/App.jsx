@@ -8,6 +8,7 @@ import PacketTable from './components/PacketTable.jsx';
 import WalletPanel, { shortAddress } from './components/WalletPanel.jsx';
 import ClientPortal from './components/ClientPortal.jsx';
 import Icon from './components/Icon.jsx';
+import './index.css';
 const CargoMap = lazy(() => import('./components/CargoMap.jsx'));
 const navigation = [['overview', 'Overview', 'grid', 'OPERATIONS'], ['tracking', 'Live tracking', 'truck'], ['telemetry', 'Sensor evidence', 'chart'], ['alerts', 'Alerts', 'bell'], ['wallet', 'Policy & wallet', 'wallet', 'INSURANCE'], ['client', 'Client portal', 'user'], ['system', 'System readiness', 'settings', 'WORKSPACE']];
 const titles = {
@@ -80,8 +81,8 @@ function SystemReadiness({
           }
         }}>{copied ? 'Command copied' : 'Copy startup command'}</button><p className="subtle">The repaired USB listener initializes the device clock if it is unset.</p></section><section className="panel setup-panel"><span className="eyebrow">PHYSICAL & CLOUD CHECKS</span><h2>Finish the remaining connections</h2><p>Replacement AWS certificate upload, battery wiring/calibration, GPS reception, and the detached OLED still need verification.</p><span className="status neutral">{readable(data.health.transport_status)}</span><p className="subtle">USB delivery does not establish that AWS delivery is working.</p></section></div></>;
 }
-export default function App() {
-  const [page, setPage] = useState('overview'),
+export default function App({ initialPage = 'overview', onHome, onAdminLogout, adminBusy = false, onAdminNavigate }) {
+  const [page, setPage] = useState(initialPage),
     [menu, setMenu] = useState(false),
     [clock, setClock] = useState(new Date());
   const menuButton = useRef(null),
@@ -97,6 +98,7 @@ export default function App() {
     apiOnline
   } = data;
   const alerts = cargoAlerts(data);
+  useEffect(() => { document.getElementById('main-content')?.focus({ preventScroll: true }); }, []);
   useEffect(() => {
     const timer = setInterval(() => setClock(new Date()), 30000);
     return () => clearInterval(timer);
@@ -127,6 +129,7 @@ export default function App() {
     return () => document.removeEventListener('keydown', key);
   }, [menu]);
   const navigate = next => {
+    if (onAdminNavigate && next !== 'client') { onAdminNavigate(next); return; }
     setPage(next);
     if (menu) {
       setMenu(false);
@@ -144,7 +147,7 @@ export default function App() {
         }}><Icon name="close" /></button></div>
       <div className="workspace-label"><span className="workspace-square"><Icon name="truck" size={19} /></span><span>Cold-chain workspace<small>Local demonstration</small></span></div><nav aria-label="Main navigation">{navigation.map(([key, label, icon, group]) => <div key={key}>{group && <span className="nav-heading">{group}</span>}<button className={`nav-item ${page === key ? 'active' : ''}`} aria-current={page === key ? 'page' : undefined} onClick={() => navigate(key)}><Icon name={icon} size={19} /><span>{label}</span>{key === 'alerts' && alerts.length > 0 && <span className="nav-count">{alerts.length}</span>}</button></div>)}</nav>
       <div className="sidebar-device"><div><span className={`connection-dot ${reading.online ? 'online' : ''}`} /><strong>{reading.online ? 'Cargo device online' : 'Waiting for device'}</strong></div><small>{reading.device_id || 'ESP32 · signed telemetry'}</small><span>{telemetrySourceLabel(health.telemetry_source)}</span></div><div className="sidebar-footer"><span className="avatar">DI</span><span>Demo workspace<small>Local test funds only</small></span><span className="version-tag">v1.0</span></div></aside>
-    <div className="workspace"><header className="topbar"><div className="topbar-location"><button className="icon-button mobile-menu" ref={menuButton} aria-label="Open navigation" aria-controls="workspace-navigation" aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon name="menu" /></button><span className="breadcrumb">Workspace<span>/</span><strong>{navigation.find(([key]) => key === page)?.[1]}</strong></span></div><div className="topbar-right"><span className={`service-pill ${apiOnline ? 'connected' : ''}`}><span className={`connection-dot ${apiOnline ? 'online' : ''}`} />{apiOnline === null ? 'Connecting' : apiOnline ? 'Services online' : 'Service offline'}</span><button className="icon-button alert-button" aria-label={`Open alerts, ${alerts.length} active`} onClick={() => navigate('alerts')}><Icon name="bell" />{alerts.length > 0 && <span className="notification-dot" />}</button><button className="wallet-top" aria-label="Open policy and wallet" onClick={() => navigate('wallet')}><Icon name="wallet" size={17} /><span>{browserWallet.wallet ? shortAddress(browserWallet.wallet.address) : 'Connect wallet'}</span></button><button className={`client-top ${page === 'client' ? 'selected' : ''}`} onClick={() => navigate('client')}><Icon name="user" size={17} /><span>Client login</span></button></div></header>
+    <div className="workspace"><header className="topbar"><div className="topbar-location">{onHome && <button className="workspace-home" onClick={onHome} aria-label="Return to De-Insure landing page"><Icon name="shield" size={18} /><span>Home</span></button>}<button className="icon-button mobile-menu" ref={menuButton} aria-label="Open navigation" aria-controls="workspace-navigation" aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon name="menu" /></button><span className="breadcrumb">Workspace<span>/</span><strong>{navigation.find(([key]) => key === page)?.[1]}</strong></span></div><div className="topbar-right">{onAdminLogout && <button className="workspace-home" onClick={onAdminLogout} disabled={adminBusy}><Icon name="logout" size={17} /><span>{adminBusy ? 'Signing out…' : 'Sign out'}</span></button>}<span className={`service-pill ${apiOnline ? 'connected' : ''}`}><span className={`connection-dot ${apiOnline ? 'online' : ''}`} />{apiOnline === null ? 'Connecting' : apiOnline ? 'Services online' : 'Service offline'}</span><button className="icon-button alert-button" aria-label={`Open alerts, ${alerts.length} active`} onClick={() => navigate('alerts')}><Icon name="bell" />{alerts.length > 0 && <span className="notification-dot" />}</button><button className="wallet-top" aria-label="Open policy and wallet" onClick={() => navigate('wallet')}><Icon name="wallet" size={17} /><span>{browserWallet.wallet ? shortAddress(browserWallet.wallet.address) : 'Connect wallet'}</span></button><button className={`client-top ${page === 'client' ? 'selected' : ''}`} onClick={() => navigate('client')}><Icon name="user" size={17} /><span>Client login</span></button></div></header>
       <main id="main-content" tabIndex="-1"><div className="page-heading"><div><span className="eyebrow">COLD-CHAIN OPERATIONS</span><h1>{titles[page][0]}</h1><p>{titles[page][1]}</p></div><div className="heading-meta"><span>{clock.toLocaleDateString('en-IN', {
                 day: 'numeric',
                 month: 'short',
